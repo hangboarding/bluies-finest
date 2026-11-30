@@ -469,6 +469,7 @@ export class SupabaseStore implements Store {
         session: rowToSession(r),
         likes: likes.length,
         likedByMe: likes.some((l) => l.user_id === uid),
+        likers: likes.map((l) => l.user_id as string),
         comments,
       };
     });

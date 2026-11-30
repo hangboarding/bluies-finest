@@ -55,7 +55,8 @@ export interface Session {
 export type NewSession = Omit<Session, 'id' | 'userId' | 'createdAt'> & { createdAt?: string };
 
 export interface Comment { id: string; sessionId: string; userId: string; body: string; createdAt: string; }
-export interface FeedItem { session: Session; likes: number; likedByMe: boolean; comments: Comment[]; }
+/** likers: who hearted it (user ids), so a grouped feed item can count each person once. */
+export interface FeedItem { session: Session; likes: number; likedByMe: boolean; likers: string[]; comments: Comment[]; }
 
 /** Someone hearted or commented on one of my sessions. */
 export type IssueCategory = 'bug' | 'idea' | 'account' | 'other';

@@ -159,7 +159,7 @@ export class LocalStore implements Store {
   async feed(limit = 50): Promise<FeedItem[]> {
     const me = this.db.me;
     return this.db.sessions.slice(0, limit).map(s => ({
-      session: { ...structuredClone(s), protocolName: currentName(s.protocolName) }, likes: this.db.likes.filter(l => l.s === s.id).length, likedByMe: this.db.likes.some(l => l.s === s.id && l.u === me),
+      session: { ...structuredClone(s), protocolName: currentName(s.protocolName) }, likes: this.db.likes.filter(l => l.s === s.id).length, likedByMe: this.db.likes.some(l => l.s === s.id && l.u === me), likers: this.db.likes.filter(l => l.s === s.id).map(l => l.u),
       comments: this.db.comments.filter(c => c.sessionId === s.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
     }));
   }

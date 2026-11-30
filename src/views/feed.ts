@@ -6,8 +6,10 @@ import type { FeedItem } from '../lib/types';
 import { weeklyRecap } from '../lib/recap';
 import { challengeCard, championBanner, maybeCelebrate } from './challenge-card';
 import { checkUnlocks } from './unlocks';
+import { groupFeed, groupOf, newest, groupLikes, groupLikedByMe, groupComments, groupTotals, type FeedGroup } from '../lib/feed-groups';
 
 let items: FeedItem[] = [];
+let groups: FeedGroup[] = [];
 let filter: 'all' | 'me' | 'pb' = 'all';
 let open = '';
 const liking = new Set<string>();
@@ -25,10 +27,10 @@ export async function renderFeed(root: HTMLElement) {
   root.onclick = onClick;
   root.onkeydown = e => { if (e.key === 'Enter' && (e.target as HTMLElement).matches('.cmts input')) ((e.target as HTMLElement).nextElementSibling as HTMLElement).click(); };
   try { items = await state.store.feed(60); } catch (e: any) { $('#feed').innerHTML = `<p class="sub center">${esc(e.message)}</p>`; return; }
-  if (focusId) { filter = 'all'; open = focusId; }
+  if (focusId) { filter = 'all'; open = groupOf(groupFeed(items), focusId)?.id ?? focusId; }
   draw();
   if (focusId) {
-    const id = focusId; focusId = '';
+    const id = open; focusId = '';
     const el = document.querySelector(`.post[data-id="${CSS.escape(id)}"]`) as HTMLElement | null;
     el?.scrollIntoView({ block: 'center' }); el?.classList.add('flash');
   }
@@ -103,17 +105,28 @@ function draw() {
   for (const [id, v] of drafts) { const i = document.querySelector<HTMLInputElement>(`#feed .post[data-id="${CSS.escape(id)}"] .cmts input`); if (i) i.value = v; }
   if (focused && document.activeElement === document.body) document.querySelector<HTMLInputElement>(`#feed .post[data-id="${CSS.escape(focused)}"] .cmts input`)?.focus({ preventScroll: true });
 }
+const tutText = (s: number) => s < 60 ? `${Math.round(s)}s` : `${Math.round(s / 60)} min`;
+
 function drawFeed() {
   const me = state.me?.id;
   const xs = items.filter(x => filter === 'all' || (filter === 'me' && x.session.userId === me) || (filter === 'pb' && x.session.isPb));
-  $('#feed').innerHTML = xs.map(({ session: s, likes, likedByMe, comments }) => {
-    const p = profileOf(s.userId), mine = s.userId === me;
-    return `<div class="card post" data-id="${s.id}">
-      <div class="who" data-uid="${s.userId}">${avatar(p)}<span><b>${esc(p?.name ?? 'Climber')}${mine ? ' (you)' : ''}</b><small>${relTime(s.createdAt)}</small></span>${s.isPb ? `<span class="badge" style="margin-left:auto">${ic('medal')} PB</span>` : ''}</div>
-      <div class="what">${esc(shownName(s))}${protoLine(s) ? `<small>${esc(protoLine(s))}</small>` : ''}</div><div class="meta">${meta(s).map(m => `<span>${esc(m)}</span>`).join('')}</div>
-      ${s.note ? `<div class="note">${esc(s.note)}</div>` : ''}
-      <div class="acts"><button class="${likedByMe ? 'on' : ''}" data-like aria-label="Heart, ${likes}" aria-pressed="${likedByMe}">${ic(likedByMe ? 'hearted' : 'heart')} ${likes}</button><button data-cm aria-label="Comments, ${comments.length}" aria-expanded="${open === s.id}">${ic('comment')} ${comments.length}</button></div>
-      <div class="cmts ${open === s.id ? '' : 'hide'}">${comments.map(c => {
+  groups = groupFeed(xs);
+  $('#feed').innerHTML = groups.map(g => {
+    const p = profileOf(g.userId), mine = g.userId === me, last = newest(g).session, one = g.items.length === 1;
+    const likes = groupLikes(g), likedByMe = groupLikedByMe(g), comments = groupComments(g), T = groupTotals(g);
+    const body = one
+      ? `<div class="what">${esc(shownName(last))}${protoLine(last) ? `<small>${esc(protoLine(last))}</small>` : ''}</div><div class="meta">${meta(last).map(m => `<span>${esc(m)}</span>`).join('')}</div>
+      ${last.note ? `<div class="note">${esc(last.note)}</div>` : ''}`
+      : `<div class="gsum"><b>${T.count} sessions</b> · ${tutText(T.tutS)} under tension · ${T.fullHangs}/${T.totalHangs} full${T.points ? ` · +${T.points} pts` : ''}</div>
+      <ol class="glist">${g.items.map(({ session: s }) => `<li>
+        <div class="what">${esc(shownName(s))}${s.isPb ? ` <span class="gpb">${ic('medal')} PB</span>` : ''}${protoLine(s) ? `<small>${esc(protoLine(s))}</small>` : ''}</div>
+        <div class="meta">${meta(s).map(m => `<span>${esc(m)}</span>`).join('')}</div>
+        ${s.note ? `<div class="note">${esc(s.note)}</div>` : ''}</li>`).join('')}</ol>`;
+    return `<div class="card post${one ? '' : ' group'}" data-id="${g.id}">
+      <div class="who" data-uid="${g.userId}">${avatar(p)}<span><b>${esc(p?.name ?? 'Climber')}${mine ? ' (you)' : ''}</b><small>${relTime(last.createdAt)}</small></span>${T.pbs ? `<span class="badge" style="margin-left:auto">${ic('medal')} ${T.pbs > 1 ? `${T.pbs} PBs` : 'PB'}</span>` : ''}</div>
+      ${body}
+      <div class="acts"><button class="${likedByMe ? 'on' : ''}" data-like aria-label="Heart, ${likes}" aria-pressed="${likedByMe}">${ic(likedByMe ? 'hearted' : 'heart')} ${likes}</button><button data-cm aria-label="Comments, ${comments.length}" aria-expanded="${open === g.id}">${ic('comment')} ${comments.length}</button></div>
+      <div class="cmts ${open === g.id ? '' : 'hide'}">${comments.map(c => {
         const cp = profileOf(c.userId), canDel = c.userId === me || state.me?.isAdmin;
         return `<div class="cmt"><b>${esc(cp?.name ?? 'Climber')}</b>${esc(c.body)}${canDel ? `<button class="cdel" data-cdel="${c.id}" aria-label="Delete comment">✕</button>` : ''}</div>`; }).join('')}
         <div class="addrow"><input class="tx" maxlength="500" placeholder="Say something nice…" aria-label="Write a comment"><button data-send aria-label="Send">➤</button></div></div>
@@ -122,43 +135,55 @@ function drawFeed() {
   hydrateIcons($('#feed'));
 }
 
+/** Heart (or un-heart) a whole feed item: every session in it that isn't already the way you want. */
+function likeOne(it: FeedItem, want: boolean) {
+  const me = state.me?.id ?? '';
+  it.likedByMe = want; it.likes += want ? 1 : -1;
+  it.likers = want ? [...(it.likers ?? []), me] : (it.likers ?? []).filter(u => u !== me);
+}
+
 async function onClick(e: MouseEvent) {
   const t = e.target as HTMLElement;
   const f = t.closest('#feedF .chip') as HTMLElement | null;
   if (f) { filter = f.dataset.f as any; document.querySelectorAll('#feedF .chip').forEach(c => c.classList.toggle('on', c === f)); draw(); return; }
   const post = t.closest('.post') as HTMLElement | null; if (!post) return;
-  const it = items.find(x => x.session.id === post.dataset.id)!;
+  const g = groups.find(x => x.id === post.dataset.id); if (!g) return;
   if (t.closest('[data-like]')) {
-    if (liking.has(it.session.id)) return; // ignore double-taps while the last one is in flight
-    liking.add(it.session.id);
-    const want = !it.likedByMe;
-    it.likedByMe = want; it.likes += want ? 1 : -1; if (want) vibrate(15); draw();
-    try {
-      await state.store.setLike(it.session.id, want);
+    if (liking.has(g.id)) return; // ignore double-taps while the last one is in flight
+    const want = !groupLikedByMe(g), todo = g.items.filter(x => x.likedByMe !== want);
+    liking.add(g.id);
+    todo.forEach(x => likeOne(x, want)); if (want) vibrate(15); draw();
+    const res = await Promise.allSettled(todo.map(x => state.store.setLike(x.session.id, want)));
+    const bad = res.flatMap((r, j) => r.status === 'rejected' ? [{ x: todo[j]!, err: r.reason }] : []);
+    if (bad.length) { bad.forEach(({ x }) => likeOne(x, !want)); draw(); toast(bad[0]!.err?.message ?? 'Couldn’t save that heart'); }
+    else {
       const F = state.settings.flags;
-      if (want && it.session.userId === state.me?.id && !F.mirrorMirror) { F.mirrorMirror = true; saveSettings(); checkUnlocks(); } // Mirror Mirror
+      if (want && g.userId === state.me?.id && !F.mirrorMirror) { F.mirrorMirror = true; saveSettings(); checkUnlocks(); } // Mirror Mirror
     }
-    catch (err: any) { it.likedByMe = !want; it.likes += want ? -1 : 1; draw(); toast(err.message ?? 'Couldn’t save that heart'); }
-    finally { liking.delete(it.session.id); }
+    liking.delete(g.id);
     return;
   }
+  const it = newest(g);
   if (t.closest('[data-send]')) {
     const i = post.querySelector('.cmts input') as HTMLInputElement, btn = post.querySelector('[data-send]') as HTMLButtonElement, body = i.value.trim(); if (!body) return;
     i.disabled = btn.disabled = true;
     try {
-      const c = await state.store.addComment(it.session.id, body);
-      it.comments.push(c); if (it.session.userId !== state.me?.id) { state.social.commentsGiven++; checkUnlocks(); } open = it.session.id; draw();
+      const c = await state.store.addComment(it.session.id, body); // a group's comments go on its newest session
+      i.value = ''; // sent, so it isn't kept as a draft by the redraw
+      it.comments.push(c); if (g.userId !== state.me?.id) { state.social.commentsGiven++; checkUnlocks(); } open = g.id; draw();
     } catch (err: any) { i.disabled = btn.disabled = false; toast(err.message ?? 'Couldn’t post that comment'); }
     return;
   }
   try {
     if (t.closest('[data-cm]')) {
-      open = open === it.session.id ? '' : it.session.id; draw();
+      open = open === g.id ? '' : g.id; draw();
       if (open) (document.querySelector(`.post[data-id="${open}"] .cmts input`) as HTMLInputElement)?.focus();
     } else if (t.closest('[data-cdel]')) {
       if (!await confirmSheet('Delete comment?', 'This can’t be undone.', 'Delete')) return;
       const id = (t.closest('[data-cdel]') as HTMLElement).dataset.cdel!;
-      await state.store.deleteComment(id); it.comments = it.comments.filter(c => c.id !== id); draw();
+      await state.store.deleteComment(id);
+      for (const x of g.items) x.comments = x.comments.filter(c => c.id !== id);
+      draw();
     }
   } catch (err: any) { toast(err.message ?? 'Something went wrong'); }
 }
