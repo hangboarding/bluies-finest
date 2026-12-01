@@ -36,6 +36,7 @@
 // Overall rank = points over the last 28 days + 15 per week of current weekly streak.
 import type { HangResult, Session } from './types';
 import { seasonOf, inSeason, tzParts } from './seasons';
+import { isBar } from './protocols';
 
 /** Assumed bodyweight when a climber hasn't set theirs. */
 export const DEFAULT_BW = 70;
@@ -222,7 +223,7 @@ const recent = (xs: Session[], n: number, now: Date) => xs.filter(s => +new Date
 /** Points from sessions at or after `from` (ms); null when there are none, so empty climbers stay off the board. */
 const pointsSince = (xs: Session[], from: number) => { const ys = xs.filter(s => +new Date(s.createdAt) >= from); return ys.length ? ys.reduce((a, s) => a + s.points, 0) : null; };
 // strength boards compare two-arm hangs (one-arm hangs have their own board)
-const maxHang = (xs: Session[]) => xs.filter(s => s.mode === 'hang' && s.hands === 'both' && s.hang <= 15 && s.fullHangs > 0);
+const maxHang = (xs: Session[]) => xs.filter(s => s.mode === 'hang' && s.hands === 'both' && s.hang <= 15 && s.fullHangs > 0 && !isBar(s.protocolKey)); // a bar isn't a board
 /** Best load (% bodyweight) on a two-arm ≤15s hang with one grip type. */
 const gripBest = (xs: Session[], grip: string) => { const v = maxBy(maxHang(xs).filter(s => s.grip === grip && s.loadPct != null), s => s.loadPct!); return isFinite(v) ? v : null; };
 /** Sets where every hang (both hands, every rep) was held full time. */
@@ -241,7 +242,7 @@ export const CATEGORIES: Category[] = [
   { id: 'added', periodic: true, icon: 'add', name: 'Added weight', group: 'Strength', unit: 'kg', desc: 'Heaviest added weight on a two-arm ≤15s hang, 18–22mm edge',
     value: m => { const v = maxBy(maxHang(m).filter(s => s.edgeMm >= 18 && s.edgeMm <= 22), s => s.addedKg - s.assistKg); return isFinite(v) ? v : null; } },
   { id: 'edge', periodic: true, icon: 'edge', name: 'Smallest edge', group: 'Strength', unit: 'mm', lower: true, desc: 'Smallest edge held full time for 5s or more, at bodyweight or more',
-    value: m => { const xs = m.filter(s => s.mode === 'hang' && s.assistKg === 0 && s.fullHangs > 0 && s.hang >= 5); return xs.length ? Math.min(...xs.map(s => s.edgeMm)) : null; } },
+    value: m => { const xs = m.filter(s => s.mode === 'hang' && s.assistKg === 0 && s.fullHangs > 0 && s.hang >= 5 && !isBar(s.protocolKey)); return xs.length ? Math.min(...xs.map(s => s.edgeMm)) : null; } },
   { id: 'onearm', periodic: true, icon: 'fingers', name: 'One-arm', group: 'Strength', unit: 's', desc: 'Longest single one-arm hang at bodyweight or more (no assist)',
     value: m => { const v = maxBy(m.filter(s => s.mode === 'hang' && s.assistKg === 0).flatMap(s => s.hangs.filter(h => h.hand !== 'both')), h => h.held); return isFinite(v) ? v : null; } },
   { id: 'lift', periodic: true, icon: 'lift', name: 'No-hang lift', group: 'Strength', unit: 'kg', desc: 'Heaviest no-hang lift held full time',

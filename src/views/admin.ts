@@ -3,6 +3,7 @@
 import { esc, avatar, sheet, toast, confirmSheet, promptSheet, relTime, closeSheet } from '../lib/ui';
 import { ic, hydrateIcons } from '../lib/icons';
 import { state, shownName } from '../lib/state';
+import { edgeText } from '../lib/protocols';
 import type { ChallengeRow, Comment, InviteCode, Issue } from '../lib/types';
 import { ISSUE_CATS } from './report';
 import { forgetClimber } from './climber';
@@ -111,7 +112,7 @@ async function draw() {
     ${[...state.profiles.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(p => `<div class="lrow">${avatar(p)}<span class="nm">${esc(p.name)}${p.isAdmin ? ' · admin' : ''}<small>Joined ${new Date(p.createdAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} · ${counts.get(p.id) ?? 0} recent sessions</small></span></div>`).join('')}
 
     <h3>${ic('calendar')} Recent sessions</h3>
-    ${recent.map(s => `<div class="lrow" data-sid="${s.id}"><span class="nm">${esc(who(s.userId)?.name ?? 'Climber')} · ${esc(shownName(s))}<small>${relTime(s.createdAt)} · ${s.edgeMm}mm · ${s.fullHangs}/${s.totalHangs} full · ${s.points} pts${s.note ? ` · “${esc(s.note.slice(0, 40))}”` : ''}</small></span>
+    ${recent.map(s => `<div class="lrow" data-sid="${s.id}"><span class="nm">${esc(who(s.userId)?.name ?? 'Climber')} · ${esc(shownName(s))}<small>${relTime(s.createdAt)} · ${edgeText(s.protocolKey, s.edgeMm)} · ${s.fullHangs}/${s.totalHangs} full · ${s.points} pts${s.note ? ` · “${esc(s.note.slice(0, 40))}”` : ''}</small></span>
       <button class="ed" data-act="delsess" aria-label="Remove session">${ic('trash')}</button></div>`).join('') || '<p class="sub">No sessions yet.</p>'}
 
     <h3>${ic('download')} Backup</h3>

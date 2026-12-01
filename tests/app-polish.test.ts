@@ -388,6 +388,19 @@ describe('no-hang lifts count only the weight lifted', () => {
     $('[data-k="hands"] [data-v="L"]').click(); // redraw the hint with the typed weight
     expect($('#loadHint').textContent).toContain('Lifting 10kg in one hand ≈ 14% of bodyweight, on one arm');
   });
+  it('Dead Hangs are on a jug or bar: no edge box, saved as the biggest edge, shown as "jug/bar"', async () => {
+    await pickQuick();
+    const sel = $<HTMLSelectElement>('#proto');
+    sel.value = 'dead'; sel.dispatchEvent(new Event('change'));
+    expect($('#i-edge')).toBeNull();
+    expect($<HTMLInputElement>('#i-hang').value).toBe('20');
+    expect($('#protoHint').textContent).toContain('Jugs or a pull-up bar');
+    const { blockLine, protoValues } = await import('../src/lib/workouts');
+    const P = (await import('../src/lib/protocols')).PROTOCOLS;
+    expect(blockLine(protoValues(P.dead!), undefined, 'dead')).toBe('4 × 20s · jug/bar · bodyweight');
+    sel.value = 'max'; sel.dispatchEvent(new Event('change'));
+    expect($('#i-edge')).not.toBeNull();
+  });
   it('Abrahangs and Warm-up show Target effort on a hang too (50%), other hang protocols only on a lift', async () => {
     await pickQuick();
     const sel = $<HTMLSelectElement>('#proto');

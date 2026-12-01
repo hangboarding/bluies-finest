@@ -1,7 +1,7 @@
 import type { Session } from './types';
 import { bestWeekStreak, dayKey, isCrimp, parseDayKey, qualifies } from './scoring';
 import { seasonOf } from './seasons';
-import { FEELS, GRIPS } from './protocols';
+import { FEELS, GRIPS, isBar } from './protocols';
 import { SPECIES_ORDER, type BirdWeek } from './flock';
 
 export const TIER_NAMES = ['Iron', 'Bronze', 'Silver', 'Gold', 'Platinum', 'Emerald', 'Diamond', 'Master', 'Grand Master', 'GOAT'];
@@ -38,9 +38,9 @@ export const TIERED: Tiered[] = [
   { icon: '🏋️', name: 'Added weight', desc: 'Added weight held full time on a two-arm ≤15s hang on an 18–22mm edge (the Added weight board’s standard), in 3 different sessions (kg).', thresholds: [2.5, 5, 10, 15, 20, 25, 30, 40, 50, 60], rev: 1,
     value: c => repeated(c.sessions.filter(s => s.mode === 'hang' && s.hands === 'both' && s.hang <= 15 && s.edgeMm >= 18 && s.edgeMm <= 22 && s.fullHangs > 0 && s.addedKg > 0).map(s => s.addedKg)) },
   { icon: '📏', name: 'Smallest edge', desc: 'Smallest edge held full time for 5s or more at bodyweight, in 3 different sessions (mm).', lower: true, thresholds: [25, 20, 18, 15, 14, 12, 10, 8, 6, 5], rev: 1,
-    value: c => repeated(c.sessions.filter(s => s.mode === 'hang' && s.assistKg === 0 && s.hang >= 5 && s.fullHangs > 0).map(s => s.edgeMm), true) },
-  { icon: '⏱', name: 'Longest hang', desc: 'Longest hang at bodyweight or more (no assist), any edge, held in 3 different sessions (seconds). No-hang lifts don’t count.', thresholds: [10, 20, 30, 45, 60, 75, 90, 120, 150, 180], rev: 1,
-    value: c => repeated(c.sessions.filter(s => s.mode === 'hang' && s.assistKg === 0 && s.hangs.length).map(s => Math.max(...s.hangs.map(h => h.held)))) },
+    value: c => repeated(c.sessions.filter(s => s.mode === 'hang' && s.assistKg === 0 && s.hang >= 5 && s.fullHangs > 0 && !isBar(s.protocolKey)).map(s => s.edgeMm), true) },
+  { icon: '⏱', name: 'Longest hang', desc: 'Longest hang at bodyweight or more (no assist), any edge, held in 3 different sessions (seconds). No-hang lifts and Dead Hangs on a bar don’t count.', thresholds: [10, 20, 30, 45, 60, 75, 90, 120, 150, 180], rev: 1,
+    value: c => repeated(c.sessions.filter(s => s.mode === 'hang' && s.assistKg === 0 && s.hangs.length && !isBar(s.protocolKey)).map(s => Math.max(...s.hangs.map(h => h.held)))) },
   { icon: '🌱', name: 'Abrahang days', desc: "Days you've done Abrahangs.", thresholds: [1, 7, 14, 30, 60, 100, 150, 200, 300, 365], value: c => new Set(c.sessions.filter(s => s.protocolKey === 'abra' && qualifies(s)).map(s => dayKey(new Date(s.createdAt)))).size },
   { icon: '🤏', name: 'Crimp sessions', desc: 'Sessions using half or full crimp.', thresholds: [1, 5, 10, 25, 50, 75, 100, 150, 200, 300], value: c => c.sessions.filter(s => isCrimp(s.grip)).length },
   { icon: '✋', name: 'Open-hand sessions', desc: 'Sessions using open hand.', thresholds: [1, 5, 10, 25, 50, 75, 100, 150, 200, 300], value: c => c.sessions.filter(s => s.grip === 'Open').length },

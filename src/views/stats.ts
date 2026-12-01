@@ -4,6 +4,7 @@ import { state, mySessions, saveSettings, achievementCtx, shownName, protoLine }
 import { weekStreak, bestDayRun, dayKey, weekStart, addDays, favouriteProtocol } from '../lib/scoring';
 import { TIERED, ONE_OFFS, TIER_NAMES, TIER_COLOURS, shownTier, hasOneOff } from '../lib/achievements';
 import type { Session } from '../lib/types';
+import { edgeText, isBar } from '../lib/protocols';
 import { placeOf } from '../lib/leaderboard';
 
 const DAY = 864e5, MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], DW = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -82,12 +83,12 @@ document.addEventListener('keydown', e => {
 // ---------- PBs ----------
 function drawPBs(mine: Session[]) {
   const best = <T,>(xs: T[], f: (x: T) => number) => xs.reduce<T | null>((m, x) => (m == null || f(x) > f(m) ? x : m), null);
-  const hangs = mine.filter(s => s.mode === 'hang' && s.fullHangs > 0);
+  const hangs = mine.filter(s => s.mode === 'hang' && s.fullHangs > 0 && !isBar(s.protocolKey)); // a bar isn't a board
   // the same standards as the Ranks boards: two-arm for load, 5s+ at bodyweight for edges, no assist for time, a lift held
   const two = hangs.filter(s => s.hands === 'both');
   const heavy = best(two.filter(s => s.hang <= 15), s => s.addedKg - s.assistKg);
   const edge = best(hangs.filter(s => s.assistKg === 0 && s.hang >= 5), s => -s.edgeMm);
-  const long = best(mine.filter(s => s.mode === 'hang' && s.assistKg === 0).flatMap(s => s.hangs.map(h => ({ s, h }))), x => x.h.held); // a lift isn't a hang
+  const long = best(mine.filter(s => s.mode === 'hang' && s.assistKg === 0 && !isBar(s.protocolKey)).flatMap(s => s.hangs.map(h => ({ s, h }))), x => x.h.held); // a lift isn't a hang
   const lift = best(mine.filter(s => s.mode === 'lift' && s.fullHangs > 0), s => s.liftKg);
   const pct = best(two.filter(s => s.loadPct != null && s.hang <= 15), s => s.loadPct!);
   const row = (icon: string, name: string, sub: string, v: string) => `<div class="lrow"><span>${ic(icon)}</span><span class="nm">${name}<small>${esc(sub)}</small></span><span class="pt">${v}</span></div>`;
@@ -105,14 +106,14 @@ function drawPBs(mine: Session[]) {
 export function sessRow(s: Session, actions = true) {
   const load = s.mode === 'lift' ? `lift ${s.liftKg}kg` : s.addedKg ? `+${s.addedKg}kg` : s.assistKg ? `−${s.assistKg}kg` : 'BW';
   const when = new Date(s.createdAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-  return `<div class="lrow" data-sid="${s.id}"><span class="nm">${esc(shownName(s))} · ${s.edgeMm}mm · ${load}${s.pendingUpload ? '<span class="pending-tag">⏳ waiting to upload</span>' : ''}<small>${when}${protoLine(s) ? ` · ${esc(protoLine(s))}` : ''} · ${s.fullHangs}/${s.totalHangs} full · ${s.tutS}s · ${esc(s.grip)}${s.rpe ? ' · RPE ' + s.rpe : ''} · ${s.points} pts</small></span>
+  return `<div class="lrow" data-sid="${s.id}"><span class="nm">${esc(shownName(s))} · ${edgeText(s.protocolKey, s.edgeMm)} · ${load}${s.pendingUpload ? '<span class="pending-tag">⏳ waiting to upload</span>' : ''}<small>${when}${protoLine(s) ? ` · ${esc(protoLine(s))}` : ''} · ${s.fullHangs}/${s.totalHangs} full · ${s.tutS}s · ${esc(s.grip)}${s.rpe ? ' · RPE ' + s.rpe : ''} · ${s.points} pts</small></span>
     ${actions ? `<button class="ed" data-again aria-label="Do this again">${ic('replay')}</button>` : ''}${actions && !s.pendingUpload ? `<button class="ed" data-ed aria-label="Edit session">${ic('edit')}</button><button class="ed" data-del aria-label="Delete session">${ic('trash')}</button>` : ''}</div>`;
 }
 // ---------- chart ----------
 const CHARTS: Record<string, [string, string, (xs: Session[]) => number | null]> = {
-  load: ['Best load (% bodyweight)', '%', xs => { const v = xs.filter(s => s.loadPct != null && s.fullHangs > 0).map(s => s.loadPct!); return v.length ? Math.max(...v) : null; }],
-  added: ['Heaviest added weight', 'kg', xs => { const v = xs.filter(s => s.mode === 'hang' && s.fullHangs > 0).map(s => s.addedKg - s.assistKg); return v.length ? Math.max(...v) : null; }],
-  edge: ['Smallest edge (bodyweight)', 'mm', xs => { const v = xs.filter(s => s.mode === 'hang' && s.assistKg === 0 && s.fullHangs > 0).map(s => s.edgeMm); return v.length ? Math.min(...v) : null; }],
+  load: ['Best load (% bodyweight)', '%', xs => { const v = xs.filter(s => s.loadPct != null && s.fullHangs > 0 && !isBar(s.protocolKey)).map(s => s.loadPct!); return v.length ? Math.max(...v) : null; }],
+  added: ['Heaviest added weight', 'kg', xs => { const v = xs.filter(s => s.mode === 'hang' && s.fullHangs > 0 && !isBar(s.protocolKey)).map(s => s.addedKg - s.assistKg); return v.length ? Math.max(...v) : null; }],
+  edge: ['Smallest edge (bodyweight)', 'mm', xs => { const v = xs.filter(s => s.mode === 'hang' && s.assistKg === 0 && s.fullHangs > 0 && !isBar(s.protocolKey)).map(s => s.edgeMm); return v.length ? Math.min(...v) : null; }],
   tut: ['Time under tension', 's', xs => xs.reduce((a, s) => a + s.tutS, 0)],
   sess: ['Sessions', '', xs => xs.length],
   lift: ['No-hang lift', 'kg', xs => { const v = xs.filter(s => s.mode === 'lift').map(s => s.liftKg); return v.length ? Math.max(...v) : null; }],

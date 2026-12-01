@@ -7,6 +7,8 @@ export interface Protocol {
   simple?: boolean; custom?: boolean;
   /** Show Target effort on a hang too (normally it's only for no-hang lifts), for protocols done at a set % of max. */
   hangEffort?: boolean;
+  /** Done on a jug or pull-up bar, so there's no edge size to set (saved as BAR_EDGE). */
+  bar?: boolean;
 }
 
 /** Sessions keep the protocol name they were saved with; built-in protocols renamed since show their new name. */
@@ -29,13 +31,14 @@ export const PROTOCOLS: Record<string, Protocol> = {
   s753: { n: '7/53', by: 'Eric Hörst, Training for Climbing', use: 'Max strength', hang: 7, rest: 53, sets: 3, reps: 3, setRest: 240, edge: 20, int: '~90%', freq: '1–2×/week', d: '7s heavy hang, 53s rest, 3 hangs per set. Long rests keep quality high.' },
   oneA: { n: 'One-Arm Max', by: 'Tom Randall & Ollie Torr, Lattice Training', use: 'Max strength, imbalance check', hang: 10, rest: 180, sets: 4, reps: 1, edge: 20, hands: 'LR', sw: 10, int: '~85–90%', freq: '1–2×/week', d: 'Single-arm hangs, left then right. Advanced climbers only.' },
   rec: { n: 'Recruitment Pulls', by: 'Tyler Nelson, Camp4 Human Performance', use: 'Neural recruitment / power', mode: 'lift', hang: 3, rest: 120, sets: 6, reps: 1, edge: 20, effort: 100, int: 'Maximal intent', freq: '2×/week', d: 'Short, explosive max pulls on a lifting edge or no-hang device.' },
+  dead: { n: 'Dead Hangs', bar: true, by: 'General strength and shoulder-health practice', use: 'Grip, shoulders, getting started', hang: 20, rest: 120, sets: 4, reps: 1, edge: 60, int: 'Bodyweight, stop before your grip fails', freq: '2–4×/week', d: 'Hang from jugs or a pull-up bar, arms straight, shoulders gently engaged. Short hangs with long rests keep every one good quality.' },
   beg: { n: 'Beginner', by: 'Eric Hörst, Training for Climbing', use: 'First 6–12 months of hangboarding', hang: 10, rest: 120, sets: 4, reps: 1, edge: 25, int: '~60%, well short of failure', freq: '2×/week', d: 'Big edge, open hand, assistance if needed. Builds the habit safely.' },
 };
 
 export interface Values {
   hang: number; rest: number; sets: number; reps: number; setRest: number; edge: number;
   add: number; rem: number; lift: number; effort: number; sw: number; ready: number;
-  mode: Mode; hands: Hands; simple?: boolean; hangEffort?: boolean;
+  mode: Mode; hands: Hands; simple?: boolean; hangEffort?: boolean; bar?: boolean;
 }
 export const DEFAULTS: Omit<Values, 'hang' | 'rest' | 'sets' | 'edge'> = { add: 0, rem: 0, lift: 0, effort: 60, setRest: 180, sw: 10, ready: 10, reps: 1, mode: 'hang', hands: 'both' };
 
@@ -47,13 +50,20 @@ export const FIELDS: Field[] = [
   { k: 'sets', label: 'Sets', unit: '×', step: 1, icon: 'sets', colour: '#f2c14e' },
   { k: 'reps', label: 'Reps / set', unit: '×', step: 1, icon: 'reps', colour: '#f78fb3', show: v => !v.simple },
   { k: 'setRest', label: 'Rest between sets', unit: 's', step: 15, icon: 'setRest', colour: '#7ad7f0', show: v => v.reps > 1 && !v.simple },
-  { k: 'edge', label: 'Edge size', unit: 'mm', step: 1, icon: 'edge', colour: '#ff9f43' },
+  { k: 'edge', label: 'Edge size', unit: 'mm', step: 1, icon: 'edge', colour: '#ff9f43', show: v => !v.bar },
   { k: 'add', label: 'Added weight', unit: 'kg', step: 0.5, icon: 'add', colour: '#ff5a4e', show: v => v.mode !== 'lift' },
   { k: 'rem', label: 'Assist (removed)', unit: 'kg', step: 0.5, icon: 'rem', colour: '#4ecdc4', show: v => v.mode !== 'lift' },
   { k: 'lift', label: 'Weight lifted', unit: 'kg', step: 0.5, icon: 'lift', colour: '#ff5a4e', show: v => v.mode === 'lift' },
   { k: 'effort', label: 'Target effort', unit: '%', step: 5, icon: 'effort', colour: '#4ecdc4', show: v => (v.mode === 'lift' || !!v.hangEffort) && !v.simple },
   { k: 'sw', label: 'Hand switch rest', unit: 's', step: 1, icon: 'switch', colour: '#c9d1d9', show: v => v.hands === 'LR' && !v.simple },
 ];
+
+/** A jug or pull-up bar has no edge size: it's saved as the biggest edge allowed (scores like any big edge). */
+export const BAR_EDGE = 60;
+/** Sessions on a jug or pull-up bar (Dead Hangs) rather than an edge. */
+export const isBar = (protocolKey: string | undefined) => !!PROTOCOLS[protocolKey ?? '']?.bar;
+/** "20mm", or "jug/bar" for a Dead Hang. */
+export const edgeText = (protocolKey: string | undefined, mm: number) => isBar(protocolKey) ? 'jug/bar' : `${mm}mm`;
 
 /** Settings that belong to the climber rather than the protocol: the load and how it's applied (hang or
  *  no-hang lift), plus, for Min Edge (which gets harder by shrinking the edge), the edge. For your own

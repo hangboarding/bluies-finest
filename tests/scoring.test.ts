@@ -453,6 +453,13 @@ describe('CATEGORIES', () => {
     expect(cat('overall').value(ss, ss, now)).toBe(200 + 15 * 2);
   });
 
+  it('Dead Hangs on a bar stay off the board-strength boards, but still score points like a big edge', () => {
+    const bar = session({ protocolKey: 'dead', edgeMm: 60, addedKg: 20, loadPct: 130, hang: 10, grip: 'Open' });
+    for (const id of ['edge', 'loadpct', 'added', 'openh']) expect(cat(id).value([bar], [bar], now), id).toBeNull();
+    expect(edgeFactor(bar.edgeMm)).toBe(0.6);
+    expect(sessionPoints(bar)).toBeGreaterThan(0);
+  });
+
   it('smallest edge is lower-is-better and only counts full bodyweight hangs', () => {
     const c = cat('edge');
     expect(c.lower).toBe(true);

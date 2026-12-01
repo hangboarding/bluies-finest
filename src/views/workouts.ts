@@ -3,7 +3,7 @@
 import { $, $$, esc, sheet, confirmSheet, promptSheet, toast, relTime, onSwipe, slideIn, pickAllOnFocus } from '../lib/ui';
 import { ic, hydrateIcons } from '../lib/icons';
 import { state, mySessions, saveSettings, allProtos, protoName } from '../lib/state';
-import { personalVals, PROTOCOLS, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS, TITLE_MAX } from '../lib/protocols';
+import { personalVals, PROTOCOLS, isBar, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS, TITLE_MAX } from '../lib/protocols';
 import { sessionPoints, loadPct, liftPct, rescoreFrom, scoringDay, scoringLocked, EDIT_HOURS } from '../lib/scoring';
 import { seasonOf } from '../lib/seasons';
 import type { Session } from '../lib/types';
@@ -81,7 +81,7 @@ function myProtocols() {
   if (!C.length) return '';
   return `<div class="card"><h3>${ic('star')} My protocols</h3><div id="wkProtos">${C.map(([k, p]) => {
     const n = workoutsUsing(k).length;
-    return `<div class="lrow" data-proto="${esc(k)}"><span class="nm"><b>${esc(p.n)}</b><small>${esc(blockLine(protoValues(p, personalVals(k, S.vals[k]))))}${n ? ` · in ${n} workout${n > 1 ? 's' : ''}` : ''}</small></span>
+    return `<div class="lrow" data-proto="${esc(k)}"><span class="nm"><b>${esc(p.n)}</b><small>${esc(blockLine(protoValues(p, personalVals(k, S.vals[k])), undefined, k))}${n ? ` · in ${n} workout${n > 1 ? 's' : ''}` : ''}</small></span>
       <button type="button" class="ed" data-rename aria-label="Rename ${esc(p.n)}">${ic('edit')}</button><button type="button" class="ed" data-delp aria-label="Delete ${esc(p.n)}">${ic('trash')}</button></div>`;
   }).join('')}</div><p class="sub wb-tip">Make new ones with “Custom exercise…” at the top of the protocol list.</p></div>`;
 }
@@ -158,7 +158,7 @@ async function editSession(s: Session) {
       <h4>${ic('add')} Load</h4>${lockNote}
       <label class="f">Load method</label>${chips('mode', ['hang', 'lift'], s.mode, 'g2', v => (v === 'hang' ? 'Hang (on board)' : 'No-hang (lift)'))}
       <p class="sub sedit-lift${s.mode === 'lift' ? '' : ' hide'}" data-for="lift">A lift counts only the weight lifted (plates, a dumbbell), not your bodyweight.</p>
-      <div class="split">${num('edgeMm', 'Edge (mm)', s.edgeMm, '1')}${num('addedKg', 'Added (kg)', s.addedKg, '0.5', 'hang')}${num('liftKg', 'Weight lifted (kg)', s.liftKg, '0.5', 'lift')}</div>
+      <div class="split">${isBar(s.protocolKey) ? '' : num('edgeMm', 'Edge (mm)', s.edgeMm, '1')}${num('addedKg', 'Added (kg)', s.addedKg, '0.5', 'hang')}${num('liftKg', 'Weight lifted (kg)', s.liftKg, '0.5', 'lift')}</div>
       <div class="split">${num('assistKg', 'Assist (kg)', s.assistKg, '0.5', 'hang')}${num('effortPct', 'Target effort (%)', s.effortPct, '5', hangEffort ? '' : 'lift')}<div></div></div>
       <h4>${ic('grip')} Grip</h4>
       <label class="f">Grip type</label>${chips('grip', GRIPS.map(g => g[0]), s.grip, 'g6 tile', v => `<em>${ic(GRIPS.find(g => g[0] === v)![1])}</em>${esc(v)}`)}

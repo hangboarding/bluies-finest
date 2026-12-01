@@ -306,7 +306,7 @@ export function drawQueue(el: HTMLElement, w: Workout, o: QueueOpts) {
   el.innerHTML = n ? w.blocks.map((b, i) => {
     const p = P[b.proto];
     return `<div class="wq${p ? '' : ' gone'}" data-i="${i}">
-      <div class="wq-row"><button type="button" class="wq-main" data-edit><span class="wq-n">${i + 1}</span><span class="nm"><b>${p ? protoLabel(b.proto, p) : 'Deleted protocol'}</b><small>${esc(p ? blockLine(b.vals, b.grip) : 'Its protocol was deleted, so it’ll be skipped')}</small>${b.adj ? `<small class="wq-adj">${ic('chart')} ${esc(b.adj)}</small>` : ''}</span>${o.structure ? '' : `<span class="wq-ed" aria-hidden="true">${ic('edit')}</span>`}</button>
+      <div class="wq-row"><button type="button" class="wq-main" data-edit><span class="wq-n">${i + 1}</span><span class="nm"><b>${p ? protoLabel(b.proto, p) : 'Deleted protocol'}</b><small>${esc(p ? blockLine(b.vals, b.grip, b.proto) : 'Its protocol was deleted, so it’ll be skipped')}</small>${b.adj ? `<small class="wq-adj">${ic('chart')} ${esc(b.adj)}</small>` : ''}</span>${o.structure ? '' : `<span class="wq-ed" aria-hidden="true">${ic('edit')}</span>`}</button>
       ${o.structure ? `<button type="button" class="wq-h" data-drag aria-label="Drag to reorder ${esc(p?.n ?? 'exercise')}">${ic('handle')}</button>` : ''}</div>
       ${i < n - 1 ? `<button type="button" class="wq-rest" data-rest>${ic('rest')} ${b.restAfter > 0 ? `Rest ${fmtRest(b.restAfter)}` : 'No rest'}</button>` : ''}
     </div>`;

@@ -3,6 +3,7 @@ import { ic, hydrateIcons } from '../lib/icons';
 import { state, profileOf, refreshShared, shownName, protoLine, saveSettings } from '../lib/state';
 import { refreshNotifs } from './notifs';
 import type { FeedItem } from '../lib/types';
+import { edgeText } from '../lib/protocols';
 import { weeklyRecap } from '../lib/recap';
 import { challengeCard, championBanner, maybeCelebrate } from './challenge-card';
 import { checkUnlocks } from './unlocks';
@@ -94,7 +95,7 @@ function recapCard() {
 function meta(s: FeedItem['session']) {
   const load = s.mode === 'lift' ? `lift ${s.liftKg}kg` : s.addedKg ? `+${s.addedKg}kg` : s.assistKg ? `−${s.assistKg}kg` : 'BW';
   const lr = s.hands === 'LR' ? (() => { const L = s.hangs.filter(h => h.hand === 'L').reduce((a, h) => a + h.held, 0), R = s.hangs.filter(h => h.hand === 'R').reduce((a, h) => a + h.held, 0); return `L ${L}s · R ${R}s`; })() : '';
-  return [`${s.edgeMm}mm`, load, s.grip, `${s.fullHangs}/${s.totalHangs} full`, lr, s.rpe ? `RPE ${s.rpe}` : ''].filter(Boolean);
+  return [edgeText(s.protocolKey, s.edgeMm), load, s.grip, `${s.fullHangs}/${s.totalHangs} full`, lr, s.rpe ? `RPE ${s.rpe}` : ''].filter(Boolean);
 }
 
 function draw() {

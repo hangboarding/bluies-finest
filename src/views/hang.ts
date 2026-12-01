@@ -1,6 +1,6 @@
 import { $, $$, esc, toast, sheet, confirmSheet, promptSheet, bubble, vibrate, closeSheet, onSwipe, slideIn, pickAllOnFocus } from '../lib/ui';
 import { ic, hydrateIcons } from '../lib/icons';
-import { PROTOCOLS, FIELDS, DEFAULTS, TIPS, QUOTES, MAX_EFFORT, LIMITS, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS as RW, TITLE_MAX, personalVals, type Values, type Protocol } from '../lib/protocols';
+import { PROTOCOLS, FIELDS, DEFAULTS, TIPS, QUOTES, MAX_EFFORT, LIMITS, BAR_EDGE, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS as RW, TITLE_MAX, personalVals, type Values, type Protocol } from '../lib/protocols';
 import { state, saveSettings, mySessions, achievementCtx, allProtos } from '../lib/state';
 import { SessionTimer, buildSteps, beep, fanfare, unlockAudio, keepAwake, handsLabel, type Step } from '../lib/timer';
 import { sessionPoints, loadPct, liftPct, rescoreFrom, scoringDay } from '../lib/scoring';
@@ -161,7 +161,7 @@ function hint(p: Protocol, canDelete = true) {
   const sr = p.reps > 1 ? `${p.sets} sets × ${p.reps} reps` : `${p.sets} hangs`;
   return `<div class="ptitle">${esc(p.n)}</div><div class="pby">${esc(p.by)}</div><div class="pdesc">${esc(p.d)}</div>
   <dl class="pinfo"><dt>Use for</dt><dd>${esc(p.use)}</dd><dt>Hang / rest</dt><dd>${p.hang}s on · ${p.rest}s off${p.setRest && p.reps > 1 ? ` · ${p.setRest}s between sets` : ''}</dd>
-  <dt>Recommended</dt><dd>${sr}${p.mode === 'lift' ? ' · no-hang' : ''}${p.hands === 'LR' ? ' · each hand' : ''}</dd><dt>Intensity</dt><dd>${esc(p.int)}</dd><dt>How often</dt><dd>${esc(p.freq)}</dd><dt>Edge</dt><dd>${p.edge}mm</dd></dl>
+  <dt>Recommended</dt><dd>${sr}${p.mode === 'lift' ? ' · no-hang' : ''}${p.hands === 'LR' ? ' · each hand' : ''}</dd><dt>Intensity</dt><dd>${esc(p.int)}</dd><dt>How often</dt><dd>${esc(p.freq)}</dd><dt>Edge</dt><dd>${p.bar ? 'Jugs or a pull-up bar' : `${p.edge}mm`}</dd></dl>
   ${p.custom && canDelete ? `<button class="big ghost danger-text small-btn" id="delProto">${ic('trash')} Delete this protocol</button>` : ''}`;
 }
 
@@ -222,7 +222,8 @@ function loadProto(k: string) {
   const P = allProtos(); if (!P[k]) k = 'max';
   const p = P[k]!; cur = k;
   val = { ...DEFAULTS, ...p, ...(state.settings.vals[k] ?? {}) } as Values;
-  val.simple = !!p.simple; val.hangEffort = !!p.hangEffort;
+  val.simple = !!p.simple; val.hangEffort = !!p.hangEffort; val.bar = !!p.bar;
+  if (p.bar) val.edge = BAR_EDGE;
   val.ready = getReady(); // one setting for every protocol (Profile → Settings)
   ($('#proto') as HTMLSelectElement).value = k; drawProtoBtn();
   $('#protoHint').innerHTML = hint(p);
@@ -518,7 +519,7 @@ function start() {
   timer.log = prevLog;
   timer.preWarn = preHang();
   const load = val.mode === 'lift' ? `lift ${val.lift}kg @ ${val.effort}%` : val.add ? `+${val.add}kg` : val.rem ? `−${val.rem}kg` : 'bodyweight';
-  $('#tmeta').textContent = `${allProtos()[cur]!.n} · ${val.edge}mm ${chipVal('mat').toLowerCase()} · ${load}`;
+  $('#tmeta').textContent = `${allProtos()[cur]!.n} · ${val.bar ? 'jug/bar' : `${val.edge}mm ${chipVal('mat').toLowerCase()}`} · ${load}`;
   $('#pause').innerHTML = `${ic('pause')} Pause`; hydrateIcons($('#pause'));
   drawProgress(false); show('timer'); timer.start();
 }
@@ -899,7 +900,7 @@ function blockRest() {
     timer = null; start();
   } });
   timer.preWarn = preHang();
-  $('#tmeta').textContent = `Up next: ${allProtos()[b.proto]!.n} · ${blockLine(b.vals)}`;
+  $('#tmeta').textContent = `Up next: ${allProtos()[b.proto]!.n} · ${blockLine(b.vals, undefined, b.proto)}`;
   $('#pause').innerHTML = `${ic('pause')} Pause`; hydrateIcons($('#pause'));
   drawProgress(true); show('timer'); timer.start();
 }

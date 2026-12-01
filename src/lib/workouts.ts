@@ -1,7 +1,7 @@
 // Workouts: a saved queue of protocols ("exercises") run back to back, with a rest after each.
 // Stored in the user's private settings (synced like custom protocols), so nothing changes on the
 // server: every exercise is saved as its own ordinary session when the workout finishes.
-import { DEFAULTS, LIMITS, PROTOCOLS, personalVals, type Protocol, type Values } from './protocols';
+import { DEFAULTS, LIMITS, PROTOCOLS, BAR_EDGE, edgeText, personalVals, type Protocol, type Values } from './protocols';
 import { buildSteps } from './timer';
 import type { NewSession } from './types';
 
@@ -39,7 +39,7 @@ export function protoValues(p: Protocol, saved: Record<string, any> = {}): Block
 
 /** Full timer values for one exercise. `ready` is the get-ready countdown (0 to skip it). */
 export function blockValues(b: WorkoutBlock, p: Protocol | undefined, ready: number): Values {
-  return { ...DEFAULTS, ...protoValues(p ?? PROTOCOLS.jlmh!, {}), ...b.vals, ready, simple: !!p?.simple, hangEffort: !!p?.hangEffort } as Values;
+  return { ...DEFAULTS, ...protoValues(p ?? PROTOCOLS.jlmh!, {}), ...b.vals, ready, simple: !!p?.simple, hangEffort: !!p?.hangEffort, bar: !!p?.bar, ...(p?.bar ? { edge: BAR_EDGE } : {}) } as Values;
 }
 
 /** The get-ready countdown before exercise `i`: the first always gets it; later ones only when there's no rest before them. */
@@ -65,11 +65,11 @@ export const fmtRest = (s: number) => s <= 0 ? 'no rest' : s < 60 ? `${s}s` : `$
 export const fmtLength = (s: number) => s < 60 ? `~${Math.max(1, Math.round(s))}s` : `~${Math.round(s / 60)} min`;
 
 /** One line describing an exercise: "5 × 10s · 20mm · +10kg". */
-export function blockLine(v: BlockVals, grip?: string) {
+export function blockLine(v: BlockVals, grip?: string, proto?: string) {
   const reps = v.reps > 1 ? `${v.sets} × ${v.reps} × ${v.hang}s` : `${v.sets} × ${v.hang}s`;
   const load = v.mode === 'lift' ? `lift ${v.lift}kg` : v.add ? `+${v.add}kg` : v.rem ? `−${v.rem}kg` : 'bodyweight';
   const hands = v.hands === 'LR' ? 'each hand' : v.hands === 'L' ? 'left' : v.hands === 'R' ? 'right' : '';
-  return [reps, `${v.edge}mm`, load, hands, grip].filter(Boolean).join(' · ');
+  return [reps, edgeText(proto, v.edge), load, hands, grip].filter(Boolean).join(' · ');
 }
 
 /** Move one item (returns a new array). */
@@ -126,10 +126,10 @@ export interface LoadAdjust {
   what: string;
 }
 /** Next time's load from how hard a session felt: easy (RPE ≤5) → +2.5kg, very hard (RPE ≥9) → −2.5kg.
- *  Min Edge shrinks or grows the edge by 1mm instead. Light-by-design protocols are left alone. */
+ *  Min Edge shrinks or grows the edge by 1mm instead. Light-by-design protocols and Dead Hangs are left alone. */
 export function loadAdjust(s: Pick<NewSession, 'protocolKey' | 'rpe' | 'mode' | 'edgeMm' | 'addedKg' | 'assistKg' | 'liftKg'>, p: Protocol | undefined): LoadAdjust | null {
   const k = s.protocolKey;
-  if (!p || p.simple || k === 'warm' || k === 'abra' || s.rpe == null) return null;
+  if (!p || p.simple || k === 'warm' || k === 'abra' || p.bar || s.rpe == null) return null;
   const d = s.rpe <= 5 ? 2.5 : s.rpe >= 9 ? -2.5 : 0;
   if (!d) return null;
   if (k === 'min' && s.mode !== 'lift') {
