@@ -31,6 +31,7 @@ const CASES: Record<string, [meets: Partial<Ctx>, misses: Partial<Ctx>]> = {
   'Longest hang': [{ sessions: n(3, () => session({ hangs: hangsOf(1, { held: 10 }) })) }, { sessions: [...n(3, () => session({ hangs: hangsOf(1, { held: 9, full: false }) })), ...n(3, () => session({ mode: 'lift', hangs: hangsOf(1, { held: 180, target: 180 }) })),
     ...n(3, () => session({ assistKg: 30, hangs: hangsOf(1, { held: 180, target: 180 }) }))] }], // nor is a lift, or an assisted hang, held for ages
   'Abrahang days': [{ sessions: [session({ protocolKey: 'abra', tutS: 15 })] }, { sessions: [session({ protocolKey: 'abra', tutS: 14 })] }],
+  'Dead Hang days': [{ sessions: [session({ protocolKey: 'dead', tutS: 15 })] }, { sessions: [session({ protocolKey: 'dead', tutS: 14 })] }],
   'Crimp sessions': [{ sessions: [session({ grip: 'Full crimp' })] }, { sessions: [session({ grip: 'Open' })] }],
   'Open-hand sessions': [{ sessions: [session({ grip: 'Open' })] }, { sessions: [session({ grip: 'Drag' })] }],
   'Drag sessions': [{ sessions: [session({ grip: 'Drag' })] }, { sessions: [session({ grip: 'Open' })] }],
@@ -113,6 +114,7 @@ describe('every achievement is earned when its condition is met', () => {
       'Smallest edge': { sessions: n(3, () => session({ edgeMm: 5, assistKg: 0, fullHangs: 1 })) },
       'Longest hang': { sessions: n(3, () => session({ hangs: hangsOf(1, { held: 180, target: 180 }) })) },
       'Abrahang days': { sessions: n(365, i => session({ protocolKey: 'abra', createdAt: new Date(+NOW - i * 864e5).toISOString() })) },
+      'Dead Hang days': { sessions: n(365, i => session({ protocolKey: 'dead', createdAt: new Date(+NOW - i * 864e5).toISOString() })) },
       'Crimp sessions': { sessions: n(300, () => session({ grip: 'Half crimp' })) },
       'Open-hand sessions': { sessions: n(300, () => session({ grip: 'Open' })) },
       'Drag sessions': { sessions: n(300, () => session({ grip: 'Drag' })) },
