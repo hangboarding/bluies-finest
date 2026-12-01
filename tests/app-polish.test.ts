@@ -181,6 +181,20 @@ describe('editing a logged session', () => {
     expect(updates[0]!.patch).not.toHaveProperty('loadPct');      // the load didn't change
     expect(s.grip).toBe('Drag');
   });
+  it('Abrahangs and Warm-up hangs show and save target effort, other hangs keep it for lifts', async () => {
+    for (const [k, shown] of [['abra', true], ['warm', true], ['max', false]] as const) {
+      const s = session({ id: `ef-${k}`, protocolKey: k, mode: 'hang', effortPct: 50 });
+      await open(s);
+      const box = $('.modal [data-f="effortPct"]').closest('div')!;
+      expect(box.classList.contains('hide'), k).toBe(!shown);
+      if (shown) {
+        $<HTMLInputElement>('.modal [data-f="effortPct"]').value = '45';
+        sheetButtons()[1]!.click(); await flush();
+        expect(updates.at(-1)!.patch).toMatchObject({ effortPct: 45 });
+      } else sheetButtons()[0]!.click();
+      await flush();
+    }
+  });
   it('tapping the picked chip again leaves it blank', async () => {
     const s = session({ id: 'e2', feel: '🙂' });
     await open(s);
@@ -373,6 +387,19 @@ describe('no-hang lifts count only the weight lifted', () => {
     const i = $<HTMLInputElement>('#i-lift'); i.value = '10'; i.dispatchEvent(new Event('change', { bubbles: true }));
     $('[data-k="hands"] [data-v="L"]').click(); // redraw the hint with the typed weight
     expect($('#loadHint').textContent).toContain('Lifting 10kg in one hand ≈ 14% of bodyweight, on one arm');
+  });
+  it('Abrahangs and Warm-up show Target effort on a hang too (50%), other hang protocols only on a lift', async () => {
+    await pickQuick();
+    const sel = $<HTMLSelectElement>('#proto');
+    for (const k of ['abra', 'warm']) {
+      sel.value = k; sel.dispatchEvent(new Event('change'));
+      $('[data-k="mode"] [data-v="hang"]').click();
+      expect($<HTMLInputElement>('#i-effort').value, k).toBe('50');
+      expect($<HTMLInputElement>('#i-rem'), k).not.toBeNull(); // still a hang, with assist
+    }
+    sel.value = 'max'; sel.dispatchEvent(new Event('change'));
+    $('[data-k="mode"] [data-v="hang"]').click();
+    expect($('#i-effort')).toBeNull();
   });
   it('a one-arm lift of 10 kg scores far less than a one-arm hang with 10 kg added', async () => {
     const added: any[] = [];

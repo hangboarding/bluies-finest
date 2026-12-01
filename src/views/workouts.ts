@@ -3,7 +3,7 @@
 import { $, $$, esc, sheet, confirmSheet, promptSheet, toast, relTime, onSwipe, slideIn, pickAllOnFocus } from '../lib/ui';
 import { ic, hydrateIcons } from '../lib/icons';
 import { state, mySessions, saveSettings, allProtos, protoName } from '../lib/state';
-import { personalVals, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS, TITLE_MAX } from '../lib/protocols';
+import { personalVals, PROTOCOLS, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS, TITLE_MAX } from '../lib/protocols';
 import { sessionPoints, loadPct, liftPct, rescoreFrom, scoringDay, scoringLocked, EDIT_HOURS } from '../lib/scoring';
 import { seasonOf } from '../lib/seasons';
 import type { Session } from '../lib/types';
@@ -138,6 +138,7 @@ async function editSession(s: Session) {
   const locked = scoringLocked(s), lockF = (k: string) => locked && SCORING.includes(k);
   const B = state.settings.boards.list, boards = s.board && !B.includes(s.board) ? [s.board, ...B] : B;
   // `only`: shown just for a hang or just for a lift (the Load method switch swaps them)
+  const hangEffort = !!PROTOCOLS[s.protocolKey]?.hangEffort; // Abrahangs, Warm-up: target effort on a hang too, as on the Hang page
   const num = (k: string, label: string, v: number, step = '0.5', only = '') => `<div${only ? ` data-for="${only}"${only !== s.mode ? ' class="hide"' : ''}` : ''}><label class="f">${label}</label><input class="tx" data-f="${k}" type="number" inputmode="decimal" step="${step}" value="${esc(v)}"${lockF(k) ? ' disabled' : ''}></div>`;
   const chips = (k: string, opts: string[], cur: string, cls: string, show: (v: string) => string = esc) =>
     `<div class="chips g ${cls}${lockF(k) ? ' locked' : ''}" data-sk="${k}"${lockF(k) ? ' data-locked aria-disabled="true"' : ''}>${opts.map(v => `<span class="chip${v === cur ? ' on' : ''}" data-v="${esc(v)}" role="button" tabindex="${lockF(k) ? -1 : 0}" aria-pressed="${v === cur}">${show(v)}</span>`).join('')}</div>`;
@@ -158,7 +159,7 @@ async function editSession(s: Session) {
       <label class="f">Load method</label>${chips('mode', ['hang', 'lift'], s.mode, 'g2', v => (v === 'hang' ? 'Hang (on board)' : 'No-hang (lift)'))}
       <p class="sub sedit-lift${s.mode === 'lift' ? '' : ' hide'}" data-for="lift">A lift counts only the weight lifted (plates, a dumbbell), not your bodyweight.</p>
       <div class="split">${num('edgeMm', 'Edge (mm)', s.edgeMm, '1')}${num('addedKg', 'Added (kg)', s.addedKg, '0.5', 'hang')}${num('liftKg', 'Weight lifted (kg)', s.liftKg, '0.5', 'lift')}</div>
-      <div class="split">${num('assistKg', 'Assist (kg)', s.assistKg, '0.5', 'hang')}${num('effortPct', 'Target effort (%)', s.effortPct, '5', 'lift')}<div></div></div>
+      <div class="split">${num('assistKg', 'Assist (kg)', s.assistKg, '0.5', 'hang')}${num('effortPct', 'Target effort (%)', s.effortPct, '5', hangEffort ? '' : 'lift')}<div></div></div>
       <h4>${ic('grip')} Grip</h4>
       <label class="f">Grip type</label>${chips('grip', GRIPS.map(g => g[0]), s.grip, 'g6 tile', v => `<em>${ic(GRIPS.find(g => g[0] === v)![1])}</em>${esc(v)}`)}
       <label class="f">Fingers</label>${chips('fingers', FINGERS, s.fingers, 'g4')}

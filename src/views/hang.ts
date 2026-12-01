@@ -222,7 +222,7 @@ function loadProto(k: string) {
   const P = allProtos(); if (!P[k]) k = 'max';
   const p = P[k]!; cur = k;
   val = { ...DEFAULTS, ...p, ...(state.settings.vals[k] ?? {}) } as Values;
-  val.simple = !!p.simple;
+  val.simple = !!p.simple; val.hangEffort = !!p.hangEffort;
   val.ready = getReady(); // one setting for every protocol (Profile → Settings)
   ($('#proto') as HTMLSelectElement).value = k; drawProtoBtn();
   $('#protoHint').innerHTML = hint(p);

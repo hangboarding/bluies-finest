@@ -39,7 +39,7 @@ export function protoValues(p: Protocol, saved: Record<string, any> = {}): Block
 
 /** Full timer values for one exercise. `ready` is the get-ready countdown (0 to skip it). */
 export function blockValues(b: WorkoutBlock, p: Protocol | undefined, ready: number): Values {
-  return { ...DEFAULTS, ...protoValues(p ?? PROTOCOLS.jlmh!, {}), ...b.vals, ready, simple: !!p?.simple } as Values;
+  return { ...DEFAULTS, ...protoValues(p ?? PROTOCOLS.jlmh!, {}), ...b.vals, ready, simple: !!p?.simple, hangEffort: !!p?.hangEffort } as Values;
 }
 
 /** The get-ready countdown before exercise `i`: the first always gets it; later ones only when there's no rest before them. */
