@@ -5,7 +5,7 @@
 import { test, expect } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import schemaSql from '../supabase/schema.sql?raw';
-import { sessionPoints } from '../src/lib/scoring';
+import { sessionPoints, protocolRate } from '../src/lib/scoring';
 
 const SCHEMA = schemaSql.replace('create extension if not exists pgcrypto;', '-- (pgcrypto: gen_random_uuid is built in)');
 
@@ -194,7 +194,7 @@ test('points v4: training regularly earns 10% more, and what scores locks 24 hou
   await db.query(`update public.private_data set bodyweight_kg = 70 where id = $1`, [U]);
   await db.exec(`set test.uid = '${U}'`);
   const row = async (sql: string, args: unknown[]) => (await db.query<any>(sql, args)).rows[0];
-  const save = (daysAgo: number) => row(`insert into public.sessions (created_at, protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, grip, fingers, hangs) values ($1,'max','hang','both',10,180,5,1,180,20,'Half crimp','All 4',$2) returning *`,
+  const save = (daysAgo: number) => row(`insert into public.sessions (created_at, protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, grip, fingers, hangs) values ($1,'jlmh','hang','both',10,180,5,1,180,20,'Half crimp','All 4',$2) returning *`,
     [new Date(Date.now() - daysAgo * 864e5).toISOString(), JSON.stringify(log(5, 1, 10))]);
   const all = async () => (await db.query<any>(`select * from public.sessions order by created_at`)).rows.map(asApp);
 
@@ -222,4 +222,34 @@ test('points v4: training regularly earns 10% more, and what scores locks 24 hou
   xs = await all();
   for (const x of xs) expect(x.points, x.createdAt).toBe(sessionPoints(x as any, xs as any));
   expect(xs.find(x => x.id === now.id)!.points).toBe(Math.round(5 + 50 * 1.1 * 1.3));
+}, 60000);
+
+test('points v5: protocols are rated by how many days this week they were done, as the app does', async () => {
+  const db = new PGlite();
+  await db.exec(SUPABASE_STANDINS);
+  await db.exec(SCHEMA);
+  await db.query(`insert into auth.users (id, email, raw_user_meta_data) values ($1, 'f@example.test', '{"name":"Fin","invite":"BLUIES","invite_code":"BLUIES","code":"BLUIES"}')`, [U]);
+  await db.query(`update public.private_data set bodyweight_kg = 70 where id = $1`, [U]);
+  await db.exec(`set test.uid = '${U}'`);
+  const one = async (sql: string, args: unknown[] = []) => (await db.query<any>(sql, args)).rows[0];
+  // Sydney weeks start Monday 00:00 Sydney time (AEDT, UTC+11, in December)
+  expect(+new Date((await one(`select public.scoring_week_start('2026-12-09T05:00:00Z') t`)).t)).toBe(+new Date('2026-12-06T13:00:00Z'));
+  expect(+new Date((await one(`select public.scoring_week_start('2026-12-06T12:59:00Z') t`)).t)).toBe(+new Date('2026-11-29T13:00:00Z'));
+  expect((await one(`select public.session_rate($1, 'rep', now()) r`, [U])).r).toBe(1);
+  expect((await one(`select public.session_rate($1, 'max', now()) r`, [U])).r).toBe(1.2);
+  expect((await one(`select public.session_rate($1, 'rec', now()) r`, [U])).r).toBe(3);
+
+  // Abrahangs and Max Hangs over the last week (as far back as this season allows), each day scored like the app
+  const seasonStart = +new Date((await one(`select public.current_season_start() t`)).t);
+  const save = (daysAgo: number, key: string, sets: number) => one(`insert into public.sessions (created_at, protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, grip, hangs) values ($1,$2,'hang','both',10,20,$3,1,180,20,'Half crimp',$4) returning id`,
+    [new Date(Date.now() - daysAgo * 864e5).toISOString(), key, sets, JSON.stringify(log(sets, 1, 10))]);
+  for (let d = 6; d >= 0; d--) if (d === 0 || Date.now() - d * 864e5 > seasonStart + 3600e3) {
+    await save(d, 'abra', 10);
+    if (d % 3 === 0) await save(d, 'max', 5);
+  }
+  const xs = (await db.query<any>(`select * from public.sessions order by created_at`)).rows.map(asApp);
+  for (const x of xs) expect(x.points, `${x.protocolKey} ${x.createdAt}`).toBe(sessionPoints(x as any, xs as any));
+  // each session's rate (a quarter for a 4th Abrahangs day in a week, Max Hangs ×1.2 on its first 3) is the app's
+  for (const x of xs) expect((await one(`select public.session_rate($1, $2, $3) r`, [U, x.protocolKey, x.createdAt])).r, `${x.protocolKey} ${x.createdAt}`)
+    .toBeCloseTo(protocolRate(x as any, xs as any));
 }, 60000);

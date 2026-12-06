@@ -1,7 +1,8 @@
 // The crew's weekly flock: every 30 points a climber earns this week brings one bird to the clearing.
+// Birds count every session in full: the boards' Abrahangs cap (4th day of a week on) doesn't apply here.
 // The birds fly off when the week ends (Monday 00:00, the same week as the This week board), and the
 // next week brings a different species, in a fixed order so every phone shows the same birds.
-import { weekStart, addDays, parseDayKey } from './scoring';
+import { weekStart, addDays, parseDayKey, birdPoints } from './scoring';
 import type { Profile, Session } from './types';
 
 export const POINTS_PER_BIRD = 30;
@@ -84,12 +85,13 @@ export function bandOf(userId: string, profiles: Iterable<Profile>) {
 
 export interface FlockMember { userId: string; points: number; birds: number; toNext: number; band: string }
 /** Everyone who's earned points this week, most birds first. Sessions still waiting to upload from this phone
- *  count too: you earned them, and the bird shouldn't wait for a signal. */
+ *  count too: you earned them, and the bird shouldn't wait for a signal. Abrahangs counts in full (birdPoints). */
 export function crewFlock(sessions: readonly Session[], profiles: Map<string, Profile>, now = new Date()): FlockMember[] {
-  const from = +weekStart(now), to = +flockEnds(now), pts = new Map<string, number>();
+  const from = +weekStart(now), to = +flockEnds(now), pts = new Map<string, number>(), byUser = new Map<string, Session[]>();
+  for (const s of sessions) (byUser.get(s.userId) ?? byUser.set(s.userId, []).get(s.userId)!).push(s);
   for (const s of sessions) {
     const t = +new Date(s.createdAt);
-    if (t >= from && t < to && profiles.has(s.userId)) pts.set(s.userId, (pts.get(s.userId) ?? 0) + Math.max(0, s.points || 0));
+    if (t >= from && t < to && profiles.has(s.userId)) pts.set(s.userId, (pts.get(s.userId) ?? 0) + Math.max(0, birdPoints({ ...s, points: s.points || 0 }, byUser.get(s.userId)!)));
   }
   return [...pts].map(([userId, points]) => ({
     userId, points: Math.round(points), birds: Math.floor(Math.round(points) / POINTS_PER_BIRD),

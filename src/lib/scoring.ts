@@ -33,6 +33,12 @@
 //   each session gets what it adds to its day, × 1.1 if there were real sessions (15s+ under
 //   tension) on 2 or more of the 7 days before, + 5 for the day's first real session,
 //   + 10 for the day's first personal best.
+// Points v5 (December 2026): protocols meant for 2–3 days a week can earn about what daily Abrahangs does.
+//   A session's raw points × its protocol's rate (see RATE) before the day's curve: on the first 3 days
+//   you do that protocol in a week (Monday–Sunday, Sydney time; days with a real session of it), short
+//   hard protocols score a little more (Max Hangs ×1.2 and so on), and from the 4th day on Abrahangs
+//   scores a quarter. The weekly flock's birds ignore that Abrahangs cap (see birdPoints), so daily
+//   Abrahangs still brings every bird it did.
 // Overall rank = points over the last 28 days + 15 per week of current weekly streak.
 import type { HangResult, Session } from './types';
 import { seasonOf, inSeason, tzParts } from './seasons';
@@ -103,6 +109,14 @@ export function sessionWork(s: Worked) {
 export const DAY_FULL = 200;
 const curve = (w: number) => (w <= DAY_FULL ? w : DAY_FULL + 75 * Math.log(1 + (w - DAY_FULL) / 75));
 export const qualifies = (s: Pick<Session, 'tutS'>) => s.tutS >= MIN_TUT;
+/** Points v5: a protocol's rate on the first RATE_DAYS days you do it each week, and after that.
+ *  Short hard protocols (2–3 days a week) are boosted so a recommended week earns about what daily
+ *  Abrahangs does; Abrahangs, which can be done daily, counts a quarter after its first 3 days a week.
+ *  Any other protocol (your own included) is ×1. The database's session_rate() is the same table. */
+export const RATE: Record<string, readonly [first: number, after: number]> = {
+  abra: [1, 0.25], max: [1.2, 1], min: [1.1, 1], s753: [1.3, 1], dens: [1.1, 1], dead: [1.5, 1], rec: [3, 1], beg: [3, 1],
+};
+export const RATE_DAYS = 3;
 /** Points × this when there were real sessions on at least REGULAR_DAYS of the 7 days before. */
 export const REGULAR_BONUS = 1.1, REGULAR_DAYS = 2;
 
@@ -117,6 +131,24 @@ export function shiftDay(day: string, n: number) {
 const before = (a: Scored, b: Scored) => a.createdAt < b.createdAt || (a.createdAt === b.createdAt && (b.id == null || (a.id != null && a.id < b.id)));
 const WEEK_MS = 9 * 864e5; // a quick filter before working out Sydney days: more than the 7 days looked back, with room for time zones
 
+/** Monday of the scoring week that `day` is in (Sydney calendar days, like the day itself). */
+export function scoringWeek(day: string) { return shiftDay(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)); }
+/** The rate `s` scores at (see RATE): it depends on how many earlier days this week (Monday–Sunday) had a
+ *  real session of the same protocol, never on their points. For the flock's birds (`birds`) a rate below 1
+ *  (the Abrahangs cap) counts as 1. */
+export function protocolRate(s: Pick<Session, 'createdAt'> & { protocolKey?: string }, others: readonly (Pick<Session, 'createdAt' | 'tutS'> & { protocolKey?: string })[], birds = false) {
+  const r = RATE[s.protocolKey ?? ''];
+  if (!r) return 1;
+  const day = scoringDay(s.createdAt), from = scoringWeek(day), t = +new Date(s.createdAt), days = new Set<string>();
+  for (const o of others) {
+    if (o.protocolKey !== s.protocolKey || !qualifies(o) || Math.abs(+new Date(o.createdAt) - t) > WEEK_MS) continue;
+    const d = scoringDay(o.createdAt);
+    if (d >= from && d < day) days.add(d);
+  }
+  const rate = days.size < RATE_DAYS ? r[0] : r[1];
+  return birds ? Math.max(1, rate) : rate;
+}
+
 /** Trained regularly: real sessions on at least 2 different days of the 7 before `day`. */
 export function trainedRegularly(day: string, others: readonly Pick<Session, 'createdAt' | 'tutS'>[]) {
   const from = shiftDay(day, -7), t = +new Date(day);
@@ -130,19 +162,28 @@ export function trainedRegularly(day: string, others: readonly Pick<Session, 'cr
 }
 
 /** Points for `s`, given the same climber's other sessions (any day: earlier the same day for what it adds,
- *  the 7 days before for the regular-training bonus). */
-export function sessionPoints(s: Scored, others: readonly Scored[] = []) {
+ *  earlier this week for its protocol's rate, the 7 days before for the regular-training bonus).
+ *  `birds`: as the flock counts them, without the Abrahangs cap (see birdPoints). */
+export function sessionPoints(s: Scored, others: readonly Scored[] = [], birds = false) {
   const day = scoringDay(s.createdAt), t = +new Date(s.createdAt);
   const near = others.filter(o => o !== s && (o.id == null || o.id !== s.id) && Math.abs(+new Date(o.createdAt) - t) <= WEEK_MS);
   const earlier = near.filter(o => before(o, s) && scoringDay(o.createdAt) === day);
-  const w0 = earlier.reduce((a, o) => a + sessionWork(o), 0);
-  const gain = curve(w0 + sessionWork(s)) - curve(w0);
+  const work = (x: Scored) => sessionWork(x) * protocolRate(x, near, birds); // only earlier days count for the rate, so x itself never does
+  const w0 = earlier.reduce((a, o) => a + work(o), 0);
+  const gain = curve(w0 + work(s)) - curve(w0);
   const showUp = qualifies(s) && !earlier.some(qualifies) ? 5 : 0;
   const pb = s.isPb && !earlier.some(o => o.isPb) ? 10 : 0;
   return Math.round(showUp + gain * (trainedRegularly(day, near) ? REGULAR_BONUS : 1) + pb);
 }
+/** What `s` brings to the weekly flock: its points, plus whatever the Abrahangs cap took off (birds count
+ *  every session in full). `mine`: the same climber's sessions. */
+export function birdPoints(s: Scored & Pick<Session, 'points' | 'userId'>, mine: readonly Scored[]) {
+  if (!mine.some(o => o.protocolKey === 'abra') && s.protocolKey !== 'abra') return s.points; // the cap is Abrahangs' only
+  return s.points + Math.max(0, sessionPoints(s, mine, true) - sessionPoints(s, mine));
+}
 /** Re-score `userId`'s sessions on `day` and the 7 days after it in place, after a save, edit or delete
- *  (later sessions that day depend on what came before, and the next week's on whether you trained). */
+ *  (later sessions that day depend on what came before, the rest of the week's on how many days each
+ *  protocol was done, and the next week's on whether you trained). */
 export function rescoreFrom(sessions: Session[], userId: string, day: string) {
   const mine = sessions.filter(s => s.userId === userId), last = shiftDay(day, 7);
   for (const s of mine) { const d = scoringDay(s.createdAt); if (d >= day && d <= last) s.points = sessionPoints(s, mine); }
