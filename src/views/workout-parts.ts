@@ -3,7 +3,7 @@
 // "add an exercise" sheets.
 import { esc, sheet, closeSheet, confirmSheet, promptSheet, toast, vibrate } from '../lib/ui';
 import { ic, hydrateIcons } from '../lib/icons';
-import { PROTOCOLS, FIELDS, LIMITS, GRIPS, FINGERS, personalVals, type FieldKey, type Protocol, type Values } from '../lib/protocols';
+import { PROTOCOLS, FIELDS, LIMITS, GRIPS, FINGERS, personalVals, limitOf, type FieldKey, type Protocol, type Values } from '../lib/protocols';
 import { state, saveSettings, allProtos, syncProtoNames } from '../lib/state';
 import { handsLabel } from '../lib/timer';
 import { checkUnlocks } from './unlocks';
@@ -159,7 +159,7 @@ function wireSteppers(box: HTMLElement, v: Values, redraw: () => void): () => vo
   };
   const bump = (b: HTMLElement, mult = 1) => {
     const k = b.dataset.pk as FieldKey, f = FIELDS.find(x => x.k === k)!;
-    const next = clamp(+((v as any)[k] + f.step * mult * +b.dataset.d!).toFixed(1), LIMITS[k] ?? [0, 9999]);
+    const next = clamp(+((v as any)[k] + f.step * mult * +b.dataset.d!).toFixed(1), limitOf(k, v));
     if (next === (v as any)[k]) return false;
     set(k, next);
     const inp = box.querySelector(`[data-pi="${k}"]`) as HTMLInputElement | null; if (inp) inp.value = String(next);
@@ -188,7 +188,7 @@ function wireSteppers(box: HTMLElement, v: Values, redraw: () => void): () => vo
   });
   const read = (i: HTMLInputElement) => {
     const k = i.dataset.pi as FieldKey, f = FIELDS.find(x => x.k === k)!;
-    const n = clamp(+String(i.value).replace(',', '.') || 0, LIMITS[k] ?? [0, 9999]);
+    const n = clamp(+String(i.value).replace(',', '.') || 0, limitOf(k, v));
     const next = f.step < 1 ? Math.round(n * 2) / 2 : Math.round(n);
     if (next !== (v as any)[k]) set(k, next);
   };

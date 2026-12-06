@@ -9,6 +9,8 @@ export interface Protocol {
   hangEffort?: boolean;
   /** Done on a jug or pull-up bar, so there's no edge size to set (saved as BAR_EDGE). */
   bar?: boolean;
+  /** Feet-on, light hangs by design (Abrahangs): no added weight, and Target effort at most FEET_ON_MAX_EFFORT. */
+  feetOn?: boolean;
 }
 
 /** Sessions keep the protocol name they were saved with; built-in protocols renamed since show their new name. */
@@ -23,7 +25,7 @@ export const PROTOCOLS: Record<string, Protocol> = {
   jlmh: { n: 'Quick Sesh', simple: true, by: 'No theory, no fuss', use: 'Quick hangs, minimal setup', hang: 10, rest: 60, sets: 6, reps: 1, edge: 20, int: 'Whatever feels right', freq: 'Any time', d: 'Just the basics: hang, rest, repeat.' },
   warm: { n: 'Warm-up', by: 'Standard practice, progressive loading', use: 'Prepping fingers before hard hangs', hang: 10, rest: 20, sets: 6, reps: 1, edge: 25, effort: 50, hangEffort: true, int: 'Easy, ~40–60%, feet on or assisted', freq: 'Before every hard session', d: 'Easy hangs on a big edge, building gradually. Pair with arm circles and a few easy climbs if you can.' },
   max: { n: 'Max Hangs', by: 'Eva López (2012–14 studies) · popularised by Eric Hörst', use: 'Max finger strength', hang: 10, rest: 180, sets: 5, reps: 1, edge: 20, int: '~85–90%, 2–3s in reserve', freq: '2×/week', d: 'Near-max load on a medium edge with full recovery between hangs.' },
-  abra: { n: 'Abrahangs', by: "Emil Abrahamsson · based on Keith Baar's tendon research", use: 'Tendon health, rehab, recovery', hang: 10, rest: 20, sets: 10, reps: 1, edge: 20, effort: 50, hangEffort: true, int: '40–60%, never to failure (use assist or feet)', freq: 'Daily is fine', d: 'Light, feet-assisted hangs or lifts, done often to load tendons gently.' },
+  abra: { n: 'Abrahangs', by: "Emil Abrahamsson · based on Keith Baar's tendon research", use: 'Tendon health, rehab, recovery', hang: 10, rest: 20, sets: 10, reps: 1, edge: 20, effort: 50, hangEffort: true, feetOn: true, int: '40–60%, never to failure (use assist or feet)', freq: 'Daily is fine', d: 'Light, feet-assisted hangs or lifts, done often to load tendons gently.' },
   rep: { n: 'Repeaters', by: "Mark & Mike Anderson, The Rock Climber's Training Manual", use: 'Strength-endurance', hang: 7, rest: 3, sets: 6, reps: 6, setRest: 180, edge: 20, int: '~60–80%', freq: '2×/week', d: '7s on / 3s off × 6 makes one set. Builds power you can repeat on a route.' },
   min: { n: 'Min Edge', by: 'Eva López, MinEdge protocol', use: 'Max strength on small holds', hang: 10, rest: 120, sets: 5, reps: 1, edge: 14, int: 'Bodyweight, smallest edge for 10s', freq: '2×/week', d: 'Instead of adding weight, shrink the edge until 10s is hard.' },
   dens: { n: 'Density Hangs', by: 'Tyler Nelson, Camp4 Human Performance', use: 'Connective-tissue adaptation', hang: 30, rest: 60, sets: 4, reps: 1, edge: 20, int: '~60–70%', freq: '2–3×/week', d: 'Long, moderate hangs (20–40s) to thicken and strengthen tendons.' },
@@ -38,7 +40,7 @@ export const PROTOCOLS: Record<string, Protocol> = {
 export interface Values {
   hang: number; rest: number; sets: number; reps: number; setRest: number; edge: number;
   add: number; rem: number; lift: number; effort: number; sw: number; ready: number;
-  mode: Mode; hands: Hands; simple?: boolean; hangEffort?: boolean; bar?: boolean;
+  mode: Mode; hands: Hands; simple?: boolean; hangEffort?: boolean; bar?: boolean; feetOn?: boolean;
 }
 export const DEFAULTS: Omit<Values, 'hang' | 'rest' | 'sets' | 'edge'> = { add: 0, rem: 0, lift: 0, effort: 60, setRest: 180, sw: 10, ready: 10, reps: 1, mode: 'hang', hands: 'both' };
 
@@ -51,7 +53,7 @@ export const FIELDS: Field[] = [
   { k: 'reps', label: 'Reps / set', unit: '×', step: 1, icon: 'reps', colour: '#f78fb3', show: v => !v.simple },
   { k: 'setRest', label: 'Rest between sets', unit: 's', step: 15, icon: 'setRest', colour: '#7ad7f0', show: v => v.reps > 1 && !v.simple },
   { k: 'edge', label: 'Edge size', unit: 'mm', step: 1, icon: 'edge', colour: '#ff9f43', show: v => !v.bar },
-  { k: 'add', label: 'Added weight', unit: 'kg', step: 0.5, icon: 'add', colour: '#ff5a4e', show: v => v.mode !== 'lift' },
+  { k: 'add', label: 'Added weight', unit: 'kg', step: 0.5, icon: 'add', colour: '#ff5a4e', show: v => v.mode !== 'lift' && !v.feetOn },
   { k: 'rem', label: 'Assist (removed)', unit: 'kg', step: 0.5, icon: 'rem', colour: '#4ecdc4', show: v => v.mode !== 'lift' },
   { k: 'lift', label: 'Weight lifted', unit: 'kg', step: 0.5, icon: 'lift', colour: '#ff5a4e', show: v => v.mode === 'lift' },
   { k: 'effort', label: 'Target effort', unit: '%', step: 5, icon: 'effort', colour: '#4ecdc4', show: v => (v.mode === 'lift' || !!v.hangEffort) && !v.simple },
@@ -83,13 +85,24 @@ export const LIMITS: Record<string, [number, number]> = {
   add: [0, 150], rem: [0, 150], lift: [0, 200], effort: [5, 100], sw: [0, 120], ready: [0, 60],
 };
 
+/** Abrahangs (feetOn protocols) never go above this Target effort (%): they're light, feet-on hangs by design. */
+export const FEET_ON_MAX_EFFORT = 60;
+/** A setting's limits for these values: LIMITS, except a feet-on protocol's effort stops at FEET_ON_MAX_EFFORT. */
+export const limitOf = (k: string, v: { feetOn?: boolean }): [number, number] =>
+  k === 'effort' && v.feetOn ? [LIMITS.effort![0], FEET_ON_MAX_EFFORT] : LIMITS[k] ?? [0, 9999];
+/** Values made to fit a feet-on protocol (no added weight, effort at most 60%); anything else as it is. */
+export function fitFeetOn<T extends { add: number; effort: number; feetOn?: boolean }>(v: T): T {
+  if (v.feetOn) { v.add = 0; v.effort = Math.min(v.effort, FEET_ON_MAX_EFFORT); }
+  return v;
+}
+
 export const TIPS: Record<string, [string, string]> = {
   add: ['Added weight', 'Extra weight on a harness or belt. Can’t be combined with Assist.'],
   rem: ['Assist (removed)', 'Weight taken off you, like a pulley counterweight or feet on a chair. Can’t be combined with Added weight.'],
   sw: ['Hand switch rest', 'Rest between your left-hand and right-hand hang in “L then R” mode.'],
   ready: ['Get-ready', 'Countdown before the first hang so you can chalk up and get into position. Change it in Profile → Settings.'],
   lift: ['Weight lifted', 'Just the weight you pick up with each hand: plates, a dumbbell or a loaded block. Your bodyweight isn’t part of a no-hang lift (your feet stay on the floor), so it starts from 0.'],
-  effort: ['Target effort', 'How hard to pull, as % of your max. Abrahangs and Warm-up ≈ 40–60% (on a hang, take weight off with assist or your feet until it feels about that hard), recruitment pulls ≈ 100%. It’s a guide for you and doesn’t change your points.'],
+  effort: ['Target effort', 'How hard to pull, as % of your max. Abrahangs ≈ 40–60% (never more than 60%), Warm-up builds up from about 50%, recruitment pulls ≈ 100%. On an Abrahangs or Warm-up hang with no added weight, where feet on the ground take weight off, your load counts for points up to this %, so set what you really pulled: 100% for a full-bodyweight hang. On a no-hang lift it’s a guide only: the weight lifted is what counts.'],
   setRest: ['Rest between sets', 'Longer rest after finishing all reps in a set.'],
   mode: ['Load method', 'Hang: you hang off the board, so the load is your bodyweight, plus added weight or minus assist. No-hang: you stand and lift a weight (plates, a dumbbell) with a portable edge, so the load is only that weight, not you.'],
   bodyweight: ['Why bodyweight?', 'Used to work out load as a % of bodyweight so scoring is fair. Your bodyweight itself is never shown to anyone. Others only see the rounded %, which keeps it approximate.'],

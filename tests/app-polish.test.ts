@@ -183,10 +183,11 @@ describe('editing a logged session', () => {
   });
   it('Abrahangs and Warm-up hangs show and save target effort, other hangs keep it for lifts', async () => {
     for (const [k, shown] of [['abra', true], ['warm', true], ['max', false]] as const) {
-      const s = session({ id: `ef-${k}`, protocolKey: k, mode: 'hang', effortPct: 50 });
+      const s = session({ id: `ef-${k}`, createdAt: JUST_NOW, protocolKey: k, mode: 'hang', effortPct: 50 });
       await open(s);
       const box = $('.modal [data-f="effortPct"]').closest('div')!;
       expect(box.classList.contains('hide'), k).toBe(!shown);
+      expect(!!document.querySelector('.modal [data-f="addedKg"]'), k).toBe(k !== 'abra'); // Abrahangs never has added weight
       if (shown) {
         $<HTMLInputElement>('.modal [data-f="effortPct"]').value = '45';
         sheetButtons()[1]!.click(); await flush();
@@ -194,6 +195,14 @@ describe('editing a logged session', () => {
       } else sheetButtons()[0]!.click();
       await flush();
     }
+  });
+  it('Abrahangs effort stops at 60%', async () => {
+    const s = session({ id: 'ef-abra60', createdAt: JUST_NOW, protocolKey: 'abra', mode: 'hang', effortPct: 50 });
+    await open(s);
+    $<HTMLInputElement>('.modal [data-f="effortPct"]').value = '80';
+    sheetButtons()[1]!.click(); await flush();
+    expect($('#toast').textContent).toContain('0–60');
+    expect(updates.some(u => u.patch.effortPct === 80)).toBe(false);
   });
   it('tapping the picked chip again leaves it blank', async () => {
     const s = session({ id: 'e2', feel: '🙂' });
@@ -223,12 +232,12 @@ describe('editing a logged session', () => {
     expect(s.grip).toBe('Half crimp');
     expect($('#toast').textContent).toContain('schema.sql');
   });
-  it('a day after a session, what scores is locked (load, edge, grip, fingers, hang or lift); the rest can still change', async () => {
+  it('a day after a session, what scores is locked (load, effort, edge, grip, fingers, hang or lift); the rest can still change', async () => {
     const s = session({ id: 'e5', createdAt: '2026-11-22T09:00:00.000Z', addedKg: 0, edgeMm: 20, grip: 'Half crimp', fingers: 'All 4', board: 'Beastmaker 1000' });
     await open(s);
     expect($('.modal .sedit-lock').textContent).toContain('24 hours');
     for (const f of ['addedKg', 'assistKg', 'edgeMm']) expect($<HTMLInputElement>(`.modal [data-f="${f}"]`).disabled, f).toBe(true);
-    expect($<HTMLInputElement>('.modal [data-f="effortPct"]').disabled).toBe(false); // doesn't score
+    expect($<HTMLInputElement>('.modal [data-f="effortPct"]').disabled).toBe(true); // sets an Abrahangs or Warm-up hang's load
     $<HTMLInputElement>('.modal [data-f="addedKg"]').value = '40';
     $('.modal [data-sk="grip"] [data-v="Open"]').click();
     $('.modal [data-sk="fingers"] [data-v="Mono"]').click();

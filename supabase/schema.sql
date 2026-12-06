@@ -1615,3 +1615,249 @@ create trigger sessions_guard
 
 -- Re-score this season with the new rules.
 update public.sessions set points = points where created_at >= public.current_season_start();
+
+-- =====================================================================
+-- Bluies Finest: points v6, sessions score by what was done (December 2026).
+-- Part of schema.sql, safe to run again. Matches src/lib/scoring.ts (intensity, sessionKind, sessionRate).
+--
+-- Why: points depended on the protocol a session was logged under. Warm-up and Abrahangs counted at most
+-- 40% whatever was entered, so hard lifts logged as a Warm-up scored next to nothing, and the weekly
+-- balance (points v5) went by protocol name. What changed:
+--   • Load comes from the kg entered for every protocol. Abrahangs and Warm-up hangs are often feet on,
+--     which people rarely enter as assist, so unless weight is added their load counts up to the Target
+--     effort set (an effort of 0, not set, counts as the 40% floor). Lifts always count the weight lifted. Abrahangs counts at most 60%,
+--     and can't be saved with added weight or an effort over 60%.
+--   • Target effort locks 24 hours after a session, like the load, and changing it re-scores.
+--   • The weekly balance goes by settings: a light session (load 60% or less) counts a quarter from the
+--     4th day of a week (Monday–Sunday, Sydney time) whose real sessions were all light; a max-strength
+--     session (hangs of 15s or less, 30s+ rest, load × edge at least bodyweight on 20mm) × 1.4 on the
+--     first 3 days of a week with one. The app's weekly flock counts light sessions without the cap.
+-- At the end, every session in the current season is re-scored. Finished seasons are untouched.
+-- To go back to points v5, run the "points v5" section above again (it puts its sessions_guard back
+-- and re-scores the season the same way).
+-- =====================================================================
+
+-- Two-arm-equivalent load ÷ bodyweight. Same rules as src/lib/scoring.ts intensity().
+create or replace function public.session_load(p_protocol text, p_mode text, p_hands text, p_load_pct double precision,
+  p_added double precision, p_assist double precision, p_lift double precision, p_effort double precision)
+returns double precision
+language sql immutable
+set search_path = public
+as $$
+  select least(case when p_protocol = 'abra' then 0.6 else 3 end, greatest(case when p_mode = 'lift' then 0.1 else 0.4 end,
+           case when p_mode = 'hang' and p_protocol in ('abra', 'warm') and p_effort is not null and not coalesce(p_added > 0, false)
+                then least(x.raw, p_effort / 100.0 * x.arms) else x.raw end))
+    from (select coalesce(p_load_pct,
+                   least(400, greatest(10, round((case when p_mode = 'lift' then 2 * p_lift / 70.0 * 100
+                                                       else (70 + p_added - p_assist) / 70.0 * 100 end)::numeric)))::double precision)
+                   / 100.0 * case when p_mode = 'hang' and p_hands <> 'both' then 2 else 1 end as raw,
+                 case when p_mode = 'hang' and p_hands <> 'both' then 2 else 1 end as arms) x;
+$$;
+
+-- Raw points for one session: set points × load × edge × hold. Same rules as src/lib/scoring.ts sessionWork().
+-- (The 13-argument points v4 version stays, unused, so points v5 can be put back.)
+create or replace function public.session_work(p_protocol text, p_mode text, p_hands text, p_load_pct double precision,
+  p_added double precision, p_assist double precision, p_lift double precision, p_edge double precision,
+  p_grip text, p_fingers text, p_reps double precision, p_hang double precision, p_hangs jsonb, p_effort double precision)
+returns double precision
+language sql immutable
+set search_path = public
+as $$
+  select public.set_points(p_hands, p_reps, p_hang, p_hangs)
+       * public.session_load(p_protocol, p_mode, p_hands, p_load_pct, p_added, p_assist, p_lift, p_effort)
+       * least(1.6, greatest(0.6, 20.0 / greatest(1, p_edge)))
+       * least(2, (case p_grip when 'Full crimp' then 1.3 when 'Half crimp' then 1.2 when 'Pinch' then 1.2 when 'Sloper' then 1.2
+                               when 'Open' then 1.05 when 'Drag' then 1.05 else 1 end)::double precision
+                * (case p_fingers when 'Front 3' then 1.15 when 'Back 3' then 1.15 when 'Front 2' then 1.3 when 'Middle 2' then 1.3
+                                  when 'Back 2' then 1.3 when 'Mono' then 1.5 else 1 end)::double precision
+                * case when p_mode = 'hang' and p_hands <> 'both' then 1.5 else 1 end);
+$$;
+
+-- What a session was, from its settings (src/lib/scoring.ts sessionKind): 'light' (load 60% or less),
+-- 'max' (hangs of 15s or less, 30s+ rest, load × edge at least 1) or ''.
+create or replace function public.session_kind(c public.sessions)
+returns text
+language sql stable
+set search_path = public
+as $$
+  select case when x.l <= 0.6 then 'light'
+              when c.hang <= 15 and c.rest >= 30 and x.l * least(1.6, greatest(0.6, 20.0 / greatest(1, c.edge_mm))) >= 1 then 'max'
+              else '' end
+    from (select public.session_load(c.protocol_key, c.mode, c.hands, c.load_pct, c.added_kg, c.assist_kg, c.lift_kg, c.effort_pct) l) x;
+$$;
+
+-- A session's rate (src/lib/scoring.ts sessionRate), from the earlier days of its week (Monday–Sunday,
+-- Sydney time) with real sessions (15s+): a light one counts 0.25 once 3 of them had only light sessions,
+-- a max-strength one × 1.4 while fewer than 3 had a max-strength session. Anything else is × 1.
+drop function if exists public.session_rate(uuid, text, timestamptz);
+create or replace function public.session_rate(p_user uuid, p_at timestamptz, p_kind text)
+returns double precision
+language sql stable
+set search_path = public
+as $$
+  with days as (
+    select bool_and(public.session_kind(c) = 'light') as light_only, bool_or(public.session_kind(c) = 'max') as has_max
+      from public.sessions c
+     where p_kind in ('light', 'max') and c.user_id = p_user and c.tut_s >= 15
+       and c.created_at >= public.scoring_week_start(p_at) and c.created_at < public.scoring_day_start(p_at)
+     group by public.scoring_day_start(c.created_at))
+  select case p_kind
+           when 'max' then case when (select count(*) from days where has_max) < 3 then 1.4 else 1 end
+           when 'light' then case when (select count(*) from days where light_only) < 3 then 1 else 0.25 end
+           else 1
+         end::double precision;
+$$;
+
+create or replace function public.sessions_guard()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  bw       double precision;
+  day0     timestamptz;
+  w0       double precision;
+  w        double precision;
+  had_real boolean;
+  had_pb   boolean;
+  regular  boolean;
+  reload   boolean;
+begin
+  if tg_op = 'INSERT' then
+    -- Sessions saved offline upload later with their real finish time; accept up to 7 days old,
+    -- otherwise (or if in the future) use the server's clock. No long-range back-dating.
+    new.created_at := case when new.created_at between now() - interval '7 days' and now() + interval '5 minutes'
+                           then new.created_at else now() end;
+    -- A finished season's results are final: nothing new can be dated into it.
+    if new.created_at < public.current_season_start() then new.created_at := now(); end if;
+    new.user_id := auth.uid();          -- always the signed-in user
+    -- Abrahangs are light, feet-on hangs: never added weight, Target effort at most 60% (points v6)
+    if new.protocol_key = 'abra' then new.added_kg := 0; new.effort_pct := least(new.effort_pct, 60); end if;
+    reload := true;
+  else
+    new.created_at := old.created_at;   -- immutable after creation
+    new.user_id    := old.user_id;
+    new.is_pb      := old.is_pb;        -- PB is decided when the session is saved
+    new.hangs      := old.hangs;        -- the hang log can't be rewritten
+    -- What scores can be fixed for 24 hours, then it's final (and a finished season's always is).
+    -- Its name, note, RPE, board and the like can still be changed.
+    if old.created_at < now() - interval '24 hours' or old.created_at < public.current_season_start() then
+      new.edge_mm := old.edge_mm; new.added_kg := old.added_kg; new.assist_kg := old.assist_kg;
+      new.lift_kg := old.lift_kg; new.mode := old.mode; new.grip := old.grip; new.fingers := old.fingers;
+      new.effort_pct := old.effort_pct;   -- it sets an Abrahangs or Warm-up hang's load (points v6)
+    elsif new.protocol_key = 'abra' then
+      -- still open to changes: Abrahangs keeps to no added weight and effort at most 60%
+      if new.added_kg is distinct from old.added_kg then new.added_kg := 0; end if;
+      if new.effort_pct is distinct from old.effort_pct then new.effort_pct := least(new.effort_pct, 60); end if;
+    end if;
+    -- switching between a hang and a no-hang lift changes the load as much as a new weight does
+    reload := new.added_kg is distinct from old.added_kg or new.assist_kg is distinct from old.assist_kg
+           or new.lift_kg is distinct from old.lift_kg or new.mode is distinct from old.mode;
+  end if;
+
+  -- Load always comes from the kg entered and the climber's own bodyweight, never the app's number.
+  -- (Edits only recompute it when the weights change, using today's bodyweight.)
+  if reload then
+    select pd.bodyweight_kg into bw from public.private_data pd where pd.id = new.user_id;
+    new.load_pct := case when bw is null or bw <= 0 then null
+                         when new.mode = 'lift' then least(400, greatest(10, round((2 * new.lift_kg / bw * 100)::numeric)))
+                         else least(400, greatest(10, round(((bw + new.added_kg - new.assist_kg) / bw * 100)::numeric))) end;
+  else
+    new.load_pct := old.load_pct;
+  end if;
+
+  -- Totals come from the hang log (each hold counts up to its target), not from the app's numbers.
+  if jsonb_array_length(new.hangs) > 0 then
+    select count(*)::int,
+           count(*) filter (where (h->>'held')::double precision >= (h->>'target')::double precision)::int,
+           coalesce(sum(least((h->>'held')::double precision, (h->>'target')::double precision)), 0)
+      into new.total_hangs, new.full_hangs, new.tut_s
+      from jsonb_array_elements(new.hangs) h;
+  else
+    new.total_hangs := 0; new.full_hangs := 0; new.tut_s := 0;
+  end if;
+
+  -- Personal best, checked against the climber's earlier sessions (same rules as src/views/hang.ts):
+  -- heavier than every comparable session (same mode, edge, one/two-arm, hang length within 3s),
+  -- or a smaller edge than ever before at the same load or more.
+  if tg_op = 'INSERT' then
+    new.is_pb := new.full_hangs > 0 and (
+      (exists (select 1 from public.sessions c
+                where c.user_id = new.user_id and c.mode = new.mode and c.edge_mm = new.edge_mm and c.full_hangs > 0
+                  and (c.hands = 'both') = (new.hands = 'both') and abs(c.hang - new.hang) <= 3
+                  and (new.mode = 'lift' or c.load_pct is not null))
+       and case when new.mode = 'lift' then
+             not exists (select 1 from public.sessions c
+                          where c.user_id = new.user_id and c.mode = 'lift' and c.edge_mm = new.edge_mm and c.full_hangs > 0
+                            and (c.hands = 'both') = (new.hands = 'both') and abs(c.hang - new.hang) <= 3
+                            and c.lift_kg >= new.lift_kg)
+           else
+             new.load_pct is not null
+             and not exists (select 1 from public.sessions c
+                              where c.user_id = new.user_id and c.mode = 'hang' and c.edge_mm = new.edge_mm and c.full_hangs > 0
+                                and (c.hands = 'both') = (new.hands = 'both') and abs(c.hang - new.hang) <= 3
+                                and c.load_pct is not null and c.load_pct >= new.load_pct)
+           end)
+      or
+      (new.mode = 'hang' and new.load_pct is not null
+       and exists (select 1 from public.sessions c
+                    where c.user_id = new.user_id and c.mode = 'hang' and c.full_hangs > 0 and c.load_pct is not null
+                      and (c.hands = 'both') = (new.hands = 'both') and abs(c.hang - new.hang) <= 3
+                      and c.edge_mm > new.edge_mm)
+       and not exists (select 1 from public.sessions c
+                        where c.user_id = new.user_id and c.mode = 'hang' and c.full_hangs > 0 and c.load_pct is not null
+                          and (c.hands = 'both') = (new.hands = 'both') and abs(c.hang - new.hang) <= 3
+                          and c.load_pct >= new.load_pct and c.edge_mm <= new.edge_mm))
+    );
+  end if;
+  if new.full_hangs = 0 then new.is_pb := false; end if; -- no PB without a single full hang
+
+  -- Points: what this session adds to the climber's day, with diminishing returns past 200 a day.
+  -- Each session's raw points × its rate this week (points v6: session_kind, session_rate).
+  day0 := public.scoring_day_start(new.created_at);
+  select coalesce(sum(public.session_work(c.protocol_key, c.mode, c.hands, c.load_pct, c.added_kg, c.assist_kg, c.lift_kg,
+                                          c.edge_mm, c.grip, c.fingers, c.reps, c.hang, c.hangs, c.effort_pct)
+                      * public.session_rate(c.user_id, c.created_at, public.session_kind(c))), 0),
+         coalesce(bool_or(c.tut_s >= 15), false),
+         coalesce(bool_or(c.is_pb), false)
+    into w0, had_real, had_pb
+    from public.sessions c
+   where c.user_id = new.user_id and c.id <> new.id
+     and c.created_at >= day0
+     and (c.created_at, c.id) < (new.created_at, new.id);
+  -- Training regularly: real sessions on 2 or more different days of the 7 before this one's.
+  select count(distinct public.scoring_day_start(c.created_at)) >= 2
+    into regular
+    from public.sessions c
+   where c.user_id = new.user_id and c.id <> new.id and c.tut_s >= 15
+     and c.created_at >= ((day0 at time zone 'Australia/Sydney') - interval '7 days') at time zone 'Australia/Sydney'
+     and c.created_at < day0;
+  w := public.session_work(new.protocol_key, new.mode, new.hands, new.load_pct, new.added_kg, new.assist_kg, new.lift_kg,
+                           new.edge_mm, new.grip, new.fingers, new.reps, new.hang, new.hangs, new.effort_pct)
+       * public.session_rate(new.user_id, new.created_at, public.session_kind(new));
+  -- numeric rounding (halves round up) to match JavaScript's Math.round
+  new.points := round((
+      case when new.tut_s >= 15 and not had_real then 5 else 0 end
+    + (public.day_points(w0 + w) - public.day_points(w0)) * case when regular then 1.1::double precision else 1 end
+    + case when new.is_pb and not had_pb then 10 else 0 end)::numeric);
+
+  -- a finished season's points are final
+  if tg_op = 'UPDATE' and old.created_at < public.current_season_start() then new.points := old.points; end if;
+  return new;
+end $$;
+
+drop trigger if exists sessions_guard on public.sessions;
+create trigger sessions_guard
+  before insert or update on public.sessions
+  for each row execute function public.sessions_guard();
+
+-- Target effort now changes points (an Abrahangs or Warm-up hang's load), so changing it re-scores too.
+drop trigger if exists sessions_rescore_upd on public.sessions;
+create trigger sessions_rescore_upd after update on public.sessions
+  for each row when (old.load_pct is distinct from new.load_pct or old.edge_mm is distinct from new.edge_mm or old.mode is distinct from new.mode
+                     or old.grip is distinct from new.grip or old.fingers is distinct from new.fingers
+                     or old.effort_pct is distinct from new.effort_pct)
+  execute function public.sessions_rescore_day();
+
+-- Re-score this season with the new rules.
+update public.sessions set points = points where created_at >= public.current_season_start();

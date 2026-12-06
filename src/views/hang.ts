@@ -1,6 +1,6 @@
 import { $, $$, esc, toast, sheet, confirmSheet, promptSheet, bubble, vibrate, closeSheet, onSwipe, slideIn, pickAllOnFocus } from '../lib/ui';
 import { ic, hydrateIcons } from '../lib/icons';
-import { PROTOCOLS, FIELDS, DEFAULTS, TIPS, QUOTES, MAX_EFFORT, LIMITS, BAR_EDGE, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS as RW, TITLE_MAX, personalVals, type Values, type Protocol } from '../lib/protocols';
+import { PROTOCOLS, FIELDS, DEFAULTS, TIPS, QUOTES, MAX_EFFORT, LIMITS, BAR_EDGE, limitOf, fitFeetOn, FEET_ON_MAX_EFFORT, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS as RW, TITLE_MAX, personalVals, type Values, type Protocol } from '../lib/protocols';
 import { state, saveSettings, mySessions, achievementCtx, allProtos } from '../lib/state';
 import { SessionTimer, buildSteps, beep, fanfare, unlockAudio, keepAwake, handsLabel, type Step } from '../lib/timer';
 import { sessionPoints, loadPct, liftPct, rescoreFrom, scoringDay } from '../lib/scoring';
@@ -204,7 +204,7 @@ export const preHang = () => { const v = state.settings.prefs.pre; return v == n
 function readInputs() {
   for (const f of FIELDS) {
     const i = $(`#i-${f.k}`) as HTMLInputElement | null; if (!i) continue;
-    const [lo, hi] = LIMITS[f.k] ?? [0, 9999];
+    const [lo, hi] = limitOf(f.k, val);
     const n = Math.min(hi, Math.max(lo, +String(i.value).replace(',', '.') || 0));
     const v = f.step < 1 ? Math.round(n * 2) / 2 : Math.round(n);
     (val as any)[f.k] = v;
@@ -223,8 +223,9 @@ function loadProto(k: string) {
   const P = allProtos(); if (!P[k]) k = 'max';
   const p = P[k]!; cur = k;
   val = { ...DEFAULTS, ...p, ...(state.settings.vals[k] ?? {}) } as Values;
-  val.simple = !!p.simple; val.hangEffort = !!p.hangEffort; val.bar = !!p.bar;
+  val.simple = !!p.simple; val.hangEffort = !!p.hangEffort; val.bar = !!p.bar; val.feetOn = !!p.feetOn;
   if (p.bar) val.edge = BAR_EDGE;
+  fitFeetOn(val); // Abrahangs: no added weight, effort at most 60%
   val.ready = getReady(); // one setting for every protocol (Profile → Settings)
   ($('#proto') as HTMLSelectElement).value = k; drawProtoBtn();
   $('#protoHint').innerHTML = hint(p);
@@ -352,7 +353,7 @@ function wireSetup(root: HTMLElement) {
   // you hold (and taking bigger steps after a couple of seconds).
   const bump = (b: HTMLElement, mult = 1) => {
     const f = FIELDS.find(x => x.k === b.dataset.k)!, i = $(`#i-${f.k}`) as HTMLInputElement;
-    const [lo, hi] = LIMITS[f.k] ?? [0, 9999];
+    const [lo, hi] = limitOf(f.k, val);
     const next = Math.min(hi, Math.max(lo, +(+i.value + f.step * mult * +b.dataset.d!).toFixed(1)));
     if (+i.value === next) return false; // hit a limit
     i.value = String(next); return true;
@@ -671,6 +672,8 @@ let pending: Pending | null = null;
 /** The session for hangs just done with the current protocol and settings (points and PB worked out
  *  against `mine`, the climber's earlier sessions). `at` = when it finished (default: now, set on save). */
 function makeSession(log: HangResult[], mine: readonly Session[], at?: string): Pending {
+  const feetOn = !!allProtos()[cur]?.feetOn; // Abrahangs: never added weight, effort at most 60% (the database keeps to it too)
+  if (feetOn) fitFeetOn(val);
   const tut = log.reduce((a, h) => a + h.held, 0), full = log.filter(h => h.full).length;
   const bw = state.priv.bodyweightKg;
   const lp = val.mode === 'lift' ? liftPct(bw, val.lift) : loadPct(bw, val.add, val.rem);
@@ -691,7 +694,8 @@ function makeSession(log: HangResult[], mine: readonly Session[], at?: string): 
   const isPb = heavier || smallerEdge;
   const s: Pending = {
     id: newSessionId(), protocolKey: cur, protocolName: allProtos()[cur]!.n, mode: val.mode, hang: val.hang, rest: val.rest, sets: val.sets, reps: val.reps, setRest: val.setRest,
-    edgeMm: val.edge, addedKg: val.mode === 'lift' ? 0 : val.add, assistKg: val.mode === 'lift' ? 0 : val.rem, liftKg: val.mode === 'lift' ? val.lift : 0, effortPct: val.effort,
+    edgeMm: val.edge, addedKg: val.mode === 'lift' || feetOn ? 0 : val.add, assistKg: val.mode === 'lift' ? 0 : val.rem, liftKg: val.mode === 'lift' ? val.lift : 0,
+    effortPct: feetOn ? Math.min(val.effort, FEET_ON_MAX_EFFORT) : val.effort,
     hands: val.hands, grip: chipVal('grip'), fingers: chipVal('fing'), board: ($('#board') as HTMLSelectElement).value, edgeMaterial: chipVal('mat'), edgeProfile: chipVal('prof'),
     feel: chipVal('feel'), rpe: 7, tutS: tut, fullHangs: full, totalHangs: log.length, hangs: log, loadPct: lp, isPb, note: '', points: 0,
     ...(at ? { createdAt: at } : {}),

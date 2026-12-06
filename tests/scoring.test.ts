@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   weekStart, addDays, parseDayKey, weekStreak, bestDayRun, dayKey,
   sessionPoints, intensity, edgeFactor, loadPct, liftPct, CATEGORIES, sessionWork, rescoreFrom, scoringDay, completedSets,
-  setPoints, holdFactor, trainedRegularly, scoringLocked, protocolRate, birdPoints, scoringWeek, RATE,
+  setPoints, holdFactor, trainedRegularly, scoringLocked, sessionRate, sessionKind, birdPoints, scoringWeek, MAX_BOOST, LIGHT_AFTER,
 } from '../src/lib/scoring';
 import { session, sessionAt } from './helpers';
 import type { HangResult, Session } from '../src/lib/types';
@@ -173,9 +173,9 @@ describe('points (v4: every set scores)', () => {
       (hands === 'LR' ? ['L', 'R'] as const : [hands === 'both' ? 'both' : hands] as const).map(hand => ({ set: s + 1, rep: r + 1, hand, target: t, held, full: held >= t })))).flat(2);
   /** A session with its totals worked out from its log (as the database does), planned as the log was done
    *  (reps and hang time from the log) unless `over` says otherwise. No grip picked (×1) unless given.
-   *  A Quick Sesh, so its protocol's rate is ×1 (points v5) unless `over` picks another protocol. */
+   *  A Quick Sesh with 20s rests, so neither light nor max-strength (×1, points v6) unless `over` says otherwise. */
   const logged = (over: Partial<Session> = {}, hangs = log(5, 1, 10, over.hands ?? 'both')) =>
-    session({ protocolKey: 'jlmh', protocolName: 'Quick Sesh', mode: 'hang', hands: 'both', loadPct: 100, edgeMm: 20, isPb: false, grip: '', fingers: 'All 4',
+    session({ protocolKey: 'jlmh', protocolName: 'Quick Sesh', rest: 20, mode: 'hang', hands: 'both', loadPct: 100, edgeMm: 20, isPb: false, grip: '', fingers: 'All 4',
       reps: Math.max(1, ...hangs.map(h => h.rep)), hang: hangs[0]?.target ?? 10, ...over,
       hangs, tutS: hangs.reduce((a, h) => a + Math.min(h.held, h.target), 0), fullHangs: hangs.filter(h => h.held >= h.target).length, totalHangs: hangs.length });
   const pts = (over: Partial<Session> = {}, hangs?: HangResult[], others: Session[] = []) => sessionPoints(logged(over, hangs), others);
@@ -396,14 +396,26 @@ describe('points (v4: every set scores)', () => {
     expect(pts({ edgeMm: 14 })).toBeGreaterThan(pts({ edgeMm: 20 }));
   });
 
-  it('Abrahangs and Warm-up count at most 40%, so a daily light session stays well below a hard one', () => {
-    expect(intensity(L({ protocolKey: 'abra', loadPct: 100 }))).toBe(0.4);
-    expect(intensity(L({ protocolKey: 'warm', loadPct: 120 }))).toBe(0.4);
-    expect(intensity(L({ protocolKey: 'abra', mode: 'lift', loadPct: 30 }))).toBe(0.3);  // a light lift: what it lifts
-    expect(intensity(L({ protocolKey: 'max', loadPct: 100 }))).toBe(1);                  // everything else untouched
-    const abra = pts({ protocolKey: 'abra' }, log(10, 1, 10)), max = pts({ protocolKey: 'max' });
-    expect(abra).toBe(45);                                                                 // 10 sets × 10 × 0.4, + 5
-    expect(abra).toBeLessThan(max);                                                        // below Max Hangs at bodyweight
+  it('Abrahangs and Warm-up hangs count up to their Target effort; lifts count the weight lifted', () => {
+    const E = (protocolKey: string, loadPct: number, effortPct: number, over: Partial<Session> = {}) => intensity(L({ protocolKey, loadPct, effortPct, ...over }));
+    expect(E('abra', 100, 50)).toBe(0.5);                          // feet on, about half
+    expect(E('abra', 100, 60)).toBe(0.6);
+    expect(E('abra', 130, 100)).toBe(0.6);                         // Abrahangs never counts more than 60%
+    expect(E('warm', 100, 50)).toBe(0.5);
+    expect(E('warm', 100, 100)).toBe(1);                           // a hard warm-up scores what was done
+    expect(E('warm', 120, 50, { addedKg: 14 })).toBe(1.2);         // weight added: not feet on, so effort doesn't limit it
+    expect(E('warm', 100, 0)).toBe(0.4);                           // effort not set: the 40% floor, as before
+    expect(E('warm', 100, 100, { hands: 'L' })).toBe(2);           // effort is of the one-arm load
+    expect(E('warm', 100, 50, { mode: 'lift' })).toBe(1);          // a lift counts the weight lifted
+    expect(E('abra', 100, 50, { mode: 'lift' })).toBe(0.6);        // … Abrahangs still at most 60%
+    expect(E('max', 100, 30)).toBe(1);                             // effort only matters for Abrahangs and Warm-up hangs
+  });
+
+  it('36 one-hand lifts at full bodyweight score the same whichever protocol they were logged under', () => {
+    const lifts = log(18, 1, 10, 'LR');                             // 18 sets, left then right
+    const as = (protocolKey: string) => pts({ protocolKey, mode: 'lift', hands: 'LR', liftKg: 35, loadPct: 100, effortPct: 50 }, lifts);
+    expect(as('warm')).toBe(as('jlmh'));
+    expect(as('warm')).toBe(Math.round(5 + 18 * 10));               // 185: was 77 when Warm-up counted 40%
   });
 
   it('intensity clamps to 0.4–3', () => {
@@ -422,66 +434,77 @@ describe('points (v4: every set scores)', () => {
     expect(scoringLocked({ createdAt: '2026-08-31T13:00:00.000Z' }, new Date('2026-08-31T20:00:00.000Z'))).toBe(true);
   });
 
-  describe('points v5: protocols balanced by how often they’re done', () => {
+  describe('points v6: light and max-strength sessions, by their settings', () => {
     // 12:00 Sydney on a day of the week Mon 16 – Sun 22 Nov 2026 (then Mon 23 starts the next)
     const at = (d: number, over: Partial<Session> = {}, hangs?: HangResult[]) =>
       logged({ userId: 'u', createdAt: `2026-11-${String(d).padStart(2, '0')}T01:00:00.000Z`, ...over }, hangs);
-    const abra = (d: number, over: Partial<Session> = {}) => at(d, { protocolKey: 'abra', ...over }, log(10, 1, 10)); // 10 × 10s at 40% = 40
-    const max = (d: number, over: Partial<Session> = {}) => at(d, { protocolKey: 'max', ...over });                     // 5 × 10s = 50
+    const abra = (d: number, over: Partial<Session> = {}) => at(d, { protocolKey: 'abra', effortPct: 50, ...over }, log(10, 1, 10)); // 10 × 10s at 50% = 50
+    const max = (d: number, over: Partial<Session> = {}) => at(d, { protocolKey: 'max', rest: 180, ...over });                         // 5 × 10s at bodyweight = 50
 
-    it('Abrahangs scores in full on its first 3 days of a week, then a quarter', () => {
-      const wk = [16, 17, 18, 19, 22].map(d => abra(d));
-      expect(wk.map(s => protocolRate(s, wk))).toEqual([1, 1, 1, 0.25, 0.25]);
-      expect(sessionPoints(wk[0]!, wk)).toBe(45);                           // 5 + 40
-      expect(sessionPoints(wk[3]!, wk)).toBe(Math.round(5 + 40 * 0.25 * 1.1)); // 16: a quarter (and trained regularly)
-      // a new week (Monday, Sydney time) starts fresh
-      expect(protocolRate(abra(23), [...wk, abra(23)])).toBe(1);
+    it('what a session was comes from its settings, not its protocol', () => {
+      expect(sessionKind(abra(16))).toBe('light');
+      expect(sessionKind(at(16, { protocolKey: 'warm', effortPct: 50 }))).toBe('light');
+      expect(sessionKind(at(16, { loadPct: 60 }))).toBe('light');                              // a heavily assisted Quick Sesh too
+      expect(sessionKind(max(16))).toBe('max');                                                // 10s hangs, long rests, bodyweight on 20mm
+      expect(sessionKind(at(16, { protocolKey: 'jlmh', rest: 60 }))).toBe('max');              // the same done as a Quick Sesh
+      expect(sessionKind(at(16, { protocolKey: 'warm', rest: 60, effortPct: 100 }))).toBe('max');
+      expect(sessionKind(at(16, { rest: 180, loadPct: 75, edgeMm: 14 }))).toBe('max');         // 75% on 14mm ≈ bodyweight on 20mm
+      expect(sessionKind(max(16, { rest: 20 }))).toBe('');                                     // short rests: not max-strength
+      expect(sessionKind(max(16, { hang: 20 }))).toBe('');                                     // long hangs neither
+      expect(sessionKind(max(16, { edgeMm: 60 }))).toBe('');                                   // nor bodyweight on a jug
+      expect(sessionKind(at(16, { mode: 'lift', liftKg: 35, loadPct: 100, hang: 3, rest: 120 }))).toBe('max');
     });
 
-    it('a day counts once, needs a real session (15s+) of the same protocol, and weeks run on Sydney time', () => {
-      const twoMon = [abra(16), abra(16, { id: 'mon2' }), abra(17)];
-      expect(protocolRate(abra(18), twoMon)).toBe(1);                                  // Monday twice is one day
-      const short = abra(17, {}); short.tutS = 10;
-      expect(protocolRate(abra(19), [abra(16), short, abra(18)])).toBe(1);              // a 10s session doesn't use a day
-      expect(protocolRate(abra(19), [abra(16), max(17), abra(18)])).toBe(1);            // other protocols don't either
-      const three = [abra(16), abra(17), abra(18)];
-      expect(protocolRate(abra(0, { createdAt: '2026-11-22T12:30:00.000Z' }), three)).toBe(0.25); // Sun 23:30 Sydney
-      expect(protocolRate(abra(0, { createdAt: '2026-11-22T13:30:00.000Z' }), three)).toBe(1);    // Mon 00:30 Sydney
+    it('a light session counts a quarter from the 4th light-only day of a week', () => {
+      const wk = [16, 17, 18, 19, 22].map(d => abra(d));
+      expect(wk.map(s => sessionRate(s, wk))).toEqual([1, 1, 1, LIGHT_AFTER, LIGHT_AFTER]);
+      expect(sessionPoints(wk[0]!, wk)).toBe(55);                                    // 5 + 50
+      expect(sessionPoints(wk[3]!, wk)).toBe(Math.round(5 + 50 * 0.25 * 1.1));       // 19: a quarter (and trained regularly)
+      expect(sessionRate(abra(23), [...wk, abra(23)])).toBe(1);                       // a new week starts fresh
+      // a day with something heavier as well isn't a light day: it's a warm-up
+      expect(sessionRate(abra(19), [abra(16), max(16), abra(17), abra(18)])).toBe(1);
+      expect(sessionRate(abra(19), [abra(16), abra(16, { id: 'mon2' }), abra(17)])).toBe(1); // Monday twice is one day
+      const short = abra(17); short.tutS = 10;
+      expect(sessionRate(abra(19), [abra(16), short, abra(18)])).toBe(1);             // a 10s session doesn't use a day
+      const three = [abra(16), abra(17), at(18, { protocolKey: 'warm', effortPct: 50 })]; // any light session counts, whatever its protocol
+      expect(sessionRate(abra(0, { createdAt: '2026-11-22T12:30:00.000Z' }), three)).toBe(LIGHT_AFTER); // Sun 23:30 Sydney
+      expect(sessionRate(abra(0, { createdAt: '2026-11-22T13:30:00.000Z' }), three)).toBe(1);           // Mon 00:30 Sydney
       expect(scoringWeek('2026-11-22')).toBe('2026-11-16');
       expect(scoringWeek('2026-11-23')).toBe('2026-11-23');
     });
 
-    it('short hard protocols are boosted on their first 3 days a week; the rest are ×1', () => {
-      expect(protocolRate(max(19), [max(16), max(17)])).toBe(1.2);
-      expect(protocolRate(max(19), [max(16), max(17), max(18)])).toBe(1);               // a 4th day isn't boosted
-      expect(sessionPoints(max(16))).toBe(Math.round(5 + 50 * 1.2));
-      expect(RATE).toMatchObject({ max: [1.2, 1], min: [1.1, 1], s753: [1.3, 1], dens: [1.1, 1], dead: [1.5, 1], rec: [3, 1], beg: [3, 1], abra: [1, 0.25] });
-      for (const k of ['rep', 'int', 'oneA', 'jlmh', 'warm', 'c_mine']) expect(protocolRate(at(16, { protocolKey: k }), []), k).toBe(1);
+    it('a max-strength session is boosted on the first 3 such days of a week', () => {
+      expect(MAX_BOOST).toBe(1.4);
+      expect(sessionRate(max(19), [max(16), max(17)])).toBe(MAX_BOOST);
+      expect(sessionRate(max(19), [max(16), max(17), max(18)])).toBe(1);             // a 4th day isn't boosted
+      expect(sessionRate(max(19), [max(16), max(16, { id: 'mon2' }), max(17)])).toBe(MAX_BOOST);
+      expect(sessionPoints(max(16))).toBe(Math.round(5 + 50 * 1.4));
+      expect(sessionRate(at(16), [])).toBe(1);                                        // anything else is ×1
     });
 
-    it('a recommended week of a hard protocol earns about what daily Abrahangs does', () => {
+    it('a hard week of 2 days earns about what a light session every day does', () => {
       const week = (make: (d: number) => Session, days: number[]) => {
-        const all = [0, 7, 14].flatMap(w => days.map(d => make(9 + w + d)));             // three weeks from Mon 9 Nov, score the last
+        const all = [0, 7, 14].flatMap(w => days.map(d => make(9 + w + d)));        // three weeks from Mon 9 Nov, score the last
         return all.filter(s => s.createdAt >= '2026-11-23').reduce((a, s) => a + sessionPoints(s, all), 0);
       };
       const daily = week(d => abra(d, { grip: 'Open' }), [0, 1, 2, 3, 4, 5, 6]);
       const maxTwice = week(d => max(d, { loadPct: 130, grip: 'Half crimp' }), [0, 3]);
-      expect(daily).toBe(221);    // was 357
-      expect(maxTwice).toBe(216); // was 182
+      expect(daily).toBe(265);     // was 357 (points v4), 221 (v5)
+      expect(maxTwice).toBe(250);  // was 182 (v4), 216 (v5)
     });
 
-    it('rescoreFrom re-scores the rest of the week, and birds count Abrahangs in full', () => {
+    it('rescoreFrom re-scores the rest of the week, and birds count light sessions in full', () => {
       const wk = [16, 17, 18, 19].map(d => abra(d));
       rescoreFrom(wk, 'u', '2026-11-16');
-      expect(wk[3]!.points).toBe(16);
-      expect(birdPoints(wk[3]!, wk)).toBe(Math.round(5 + 40 * 1.1));   // 49, as if there were no cap
+      expect(wk[3]!.points).toBe(19);
+      expect(birdPoints(wk[3]!, wk)).toBe(Math.round(5 + 50 * 1.1));   // 60, as if there were no cap
       expect(birdPoints(wk[0]!, wk)).toBe(wk[0]!.points);               // nothing capped: the same
-      const m = max(19); m.points = sessionPoints(m, wk);
+      const m = max(20); m.points = sessionPoints(m, wk);
       expect(birdPoints(m, [...wk, m])).toBe(m.points);
-      // removing Tuesday leaves Thursday as the 3rd day: full points again
+      // removing Tuesday leaves Thursday as the 3rd light day: full points again
       const rest = wk.filter((_, i) => i !== 1);
       rescoreFrom(rest, 'u', '2026-11-17');
-      expect(rest[2]!.points).toBe(49);
+      expect(rest[2]!.points).toBe(60);
     });
   });
 });

@@ -3,7 +3,7 @@
 import { $, $$, esc, sheet, confirmSheet, promptSheet, toast, relTime, onSwipe, slideIn, pickAllOnFocus } from '../lib/ui';
 import { ic, hydrateIcons } from '../lib/icons';
 import { state, mySessions, saveSettings, allProtos, protoName } from '../lib/state';
-import { personalVals, PROTOCOLS, isBar, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS, TITLE_MAX } from '../lib/protocols';
+import { personalVals, PROTOCOLS, isBar, GRIPS, FINGERS, MATERIALS, PROFILES, FEELS, RPE_WORDS, TITLE_MAX, FEET_ON_MAX_EFFORT } from '../lib/protocols';
 import { sessionPoints, loadPct, liftPct, rescoreFrom, scoringDay, scoringLocked, EDIT_HOURS } from '../lib/scoring';
 import { seasonOf } from '../lib/seasons';
 import type { Session } from '../lib/types';
@@ -139,12 +139,13 @@ async function editSession(s: Session) {
   const B = state.settings.boards.list, boards = s.board && !B.includes(s.board) ? [s.board, ...B] : B;
   // `only`: shown just for a hang or just for a lift (the Load method switch swaps them)
   const hangEffort = !!PROTOCOLS[s.protocolKey]?.hangEffort; // Abrahangs, Warm-up: target effort on a hang too, as on the Hang page
+  const feetOn = !!PROTOCOLS[s.protocolKey]?.feetOn; // Abrahangs: no added weight, effort at most 60%
   const num = (k: string, label: string, v: number, step = '0.5', only = '') => `<div${only ? ` data-for="${only}"${only !== s.mode ? ' class="hide"' : ''}` : ''}><label class="f">${label}</label><input class="tx" data-f="${k}" type="number" inputmode="decimal" step="${step}" value="${esc(v)}"${lockF(k) ? ' disabled' : ''}></div>`;
   const chips = (k: string, opts: string[], cur: string, cls: string, show: (v: string) => string = esc) =>
     `<div class="chips g ${cls}${lockF(k) ? ' locked' : ''}" data-sk="${k}"${lockF(k) ? ' data-locked aria-disabled="true"' : ''}>${opts.map(v => `<span class="chip${v === cur ? ' on' : ''}" data-v="${esc(v)}" role="button" tabindex="${lockF(k) ? -1 : 0}" aria-pressed="${v === cur}">${show(v)}</span>`).join('')}</div>`;
   const lockNote = !locked ? '' : `<p class="sub sedit-lock">${ic('lock')}<span>${+new Date(s.createdAt) < +seasonOf(new Date()).start
     ? 'This season is over, so its load, edge and grip are final.'
-    : `Load, edge, grip and fingers lock ${EDIT_HOURS} hours after a session, so points stay fair. If they’re wrong, delete it and log it again.`}</span></p>`;
+    : `Load, effort, edge, grip and fingers lock ${EDIT_HOURS} hours after a session, so points stay fair. If they’re wrong, delete it and log it again.`}</span></p>`;
   const when = new Date(s.createdAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const shape = s.mode === 'lift' ? `${s.hang}s lifts` : `${s.hang}s hangs`;
   const sets = `${s.sets} set${s.sets === 1 ? '' : 's'}${s.reps > 1 ? ` × ${s.reps} reps` : ''}`;
@@ -158,7 +159,7 @@ async function editSession(s: Session) {
       <h4>${ic('add')} Load</h4>${lockNote}
       <label class="f">Load method</label>${chips('mode', ['hang', 'lift'], s.mode, 'g2', v => (v === 'hang' ? 'Hang (on board)' : 'No-hang (lift)'))}
       <p class="sub sedit-lift${s.mode === 'lift' ? '' : ' hide'}" data-for="lift">A lift counts only the weight lifted (plates, a dumbbell), not your bodyweight.</p>
-      <div class="split">${isBar(s.protocolKey) ? '' : num('edgeMm', 'Edge (mm)', s.edgeMm, '1')}${num('addedKg', 'Added (kg)', s.addedKg, '0.5', 'hang')}${num('liftKg', 'Weight lifted (kg)', s.liftKg, '0.5', 'lift')}</div>
+      <div class="split">${isBar(s.protocolKey) ? '' : num('edgeMm', 'Edge (mm)', s.edgeMm, '1')}${feetOn ? '' : num('addedKg', 'Added (kg)', s.addedKg, '0.5', 'hang')}${num('liftKg', 'Weight lifted (kg)', s.liftKg, '0.5', 'lift')}</div>
       <div class="split">${num('assistKg', 'Assist (kg)', s.assistKg, '0.5', 'hang')}${num('effortPct', 'Target effort (%)', s.effortPct, '5', hangEffort ? '' : 'lift')}<div></div></div>
       <h4>${ic('grip')} Grip</h4>
       <label class="f">Grip type</label>${chips('grip', GRIPS.map(g => g[0]), s.grip, 'g6 tile', v => `<em>${ic(GRIPS.find(g => g[0] === v)![1])}</em>${esc(v)}`)}
@@ -190,7 +191,7 @@ async function editSession(s: Session) {
     },
   });
   if (i !== 1) return;
-  const LIM: Record<string, [number, number]> = { edgeMm: [3, 60], liftKg: [0, 200], addedKg: [0, 150], assistKg: [0, 150], effortPct: [0, 100] };
+  const LIM: Record<string, [number, number]> = { edgeMm: [3, 60], liftKg: [0, 200], addedKg: [0, 150], assistKg: [0, 150], effortPct: [0, feetOn ? FEET_ON_MAX_EFFORT : 100] };
   const patch: Record<string, any> = {};
   const mode = ($('[data-sk="mode"] .chip.on', el) as HTMLElement | null)?.dataset.v === 'lift' ? 'lift' : 'hang';
   for (const inp of $$<HTMLInputElement>('input[type="number"][data-f]', el)) {
@@ -200,8 +201,9 @@ async function editSession(s: Session) {
     const k = inp.dataset.f!, raw = inp.value.trim().replace(',', '.');
     if (raw === '') continue; // leave a cleared box as it was
     const n = +raw, [lo, hi] = LIM[k]!;
+    if (n === (s as any)[k]) continue; // unchanged (an older session may sit outside today's limits)
     if (!isFinite(n) || n < lo || n > hi) { toast(`Check that value. It must be ${lo}–${hi}`); return; }
-    if (n !== (s as any)[k]) patch[k] = n;
+    patch[k] = n;
   }
   for (const g of $$('[data-sk]', el)) {
     if (g.dataset.locked != null) continue; // locked: stays as it was
@@ -247,8 +249,9 @@ async function editSession(s: Session) {
 }
 /** Session fields that describe how it was done; editable since the November 2026 schema update. */
 const DESCRIPTIVE = ['grip', 'fingers', 'board', 'edgeMaterial', 'edgeProfile', 'feel', 'effortPct'];
-/** Fields that change points: locked EDIT_HOURS after a session (see scoringLocked). */
-const SCORING = ['mode', 'edgeMm', 'addedKg', 'assistKg', 'liftKg', 'grip', 'fingers'];
+/** Fields that change points: locked EDIT_HOURS after a session (see scoringLocked). Target effort sets an
+ *  Abrahangs or Warm-up hang's load. */
+const SCORING = ['mode', 'edgeMm', 'addedKg', 'assistKg', 'liftKg', 'grip', 'fingers', 'effortPct'];
 
 // ---------- the builder ----------
 const dirty = () => !!draft && JSON.stringify(draft) !== baseline;

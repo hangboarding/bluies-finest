@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { PROTOCOLS, DEFAULTS, FIELDS, personalVals, type Values } from '../src/lib/protocols';
+import { PROTOCOLS, DEFAULTS, FIELDS, personalVals, limitOf, fitFeetOn, FEET_ON_MAX_EFFORT, type Values } from '../src/lib/protocols';
+import { blockValues, makeBlock } from '../src/lib/workouts';
 import { buildSteps } from '../src/lib/timer';
 
 const valuesFor = (key: string): Values => {
@@ -48,3 +49,22 @@ describe('personalVals', () => {
   });
 });
 
+describe('Abrahangs: feet-on, light hangs', () => {
+  const shown = (v: Values) => FIELDS.filter(f => !f.show || f.show(v)).map(f => f.k);
+  it('has no added weight and an effort of at most 60%', () => {
+    expect(PROTOCOLS.abra!.feetOn).toBe(true);
+    expect(Object.values(PROTOCOLS).filter(p => p.feetOn).map(p => p.n)).toEqual(['Abrahangs']);
+    const v = { ...valuesFor('abra'), feetOn: true, hangEffort: true };
+    expect(shown(v)).not.toContain('add');
+    expect(shown(v)).toContain('rem');                                       // assist is still there
+    expect(shown({ ...valuesFor('warm'), hangEffort: true })).toContain('add'); // Warm-up can be weighted
+    expect(limitOf('effort', v)).toEqual([5, FEET_ON_MAX_EFFORT]);
+    expect(limitOf('effort', valuesFor('warm'))).toEqual([5, 100]);
+    expect(fitFeetOn({ ...v, add: 10, effort: 90 })).toMatchObject({ add: 0, effort: 60 });
+    expect(fitFeetOn({ ...valuesFor('warm'), add: 10, effort: 90 })).toMatchObject({ add: 10, effort: 90 });
+  });
+  it('an Abrahangs exercise in a workout keeps to it too', () => {
+    const b = makeBlock('abra', PROTOCOLS.abra!, { add: 15, effort: 80 });
+    expect(blockValues(b, PROTOCOLS.abra!, 10)).toMatchObject({ feetOn: true, add: 0, effort: 60 });
+  });
+});

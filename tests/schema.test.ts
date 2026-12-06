@@ -5,7 +5,7 @@
 import { test, expect } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import schemaSql from '../supabase/schema.sql?raw';
-import { sessionPoints, protocolRate } from '../src/lib/scoring';
+import { sessionPoints, sessionRate, sessionKind } from '../src/lib/scoring';
 
 const SCHEMA = schemaSql.replace('create extension if not exists pgcrypto;', '-- (pgcrypto: gen_random_uuid is built in)');
 
@@ -36,7 +36,7 @@ const log = (sets: number, reps: number, t: number, hands: 'both' | 'L' | 'R' | 
 /** A sessions row as the app sees it (what scoring needs). */
 const asApp = (r: any) => ({ id: r.id, userId: r.user_id, createdAt: new Date(r.created_at).toISOString(), mode: r.mode, hands: r.hands, hang: r.hang, reps: r.reps,
   protocolKey: r.protocol_key, edgeMm: r.edge_mm, addedKg: r.added_kg, assistKg: r.assist_kg, liftKg: r.lift_kg, tutS: r.tut_s, fullHangs: r.full_hangs, totalHangs: r.total_hangs,
-  grip: r.grip, fingers: r.fingers, hangs: r.hangs, loadPct: r.load_pct, isPb: r.is_pb, points: r.points });
+  grip: r.grip, fingers: r.fingers, hangs: r.hangs, loadPct: r.load_pct, isPb: r.is_pb, points: r.points, rest: r.rest, effortPct: r.effort_pct });
 
 test('schema.sql runs on a fresh database, runs again cleanly, and scores like the app', async () => {
   const db = new PGlite();
@@ -194,7 +194,7 @@ test('points v4: training regularly earns 10% more, and what scores locks 24 hou
   await db.query(`update public.private_data set bodyweight_kg = 70 where id = $1`, [U]);
   await db.exec(`set test.uid = '${U}'`);
   const row = async (sql: string, args: unknown[]) => (await db.query<any>(sql, args)).rows[0];
-  const save = (daysAgo: number) => row(`insert into public.sessions (created_at, protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, grip, fingers, hangs) values ($1,'jlmh','hang','both',10,180,5,1,180,20,'Half crimp','All 4',$2) returning *`,
+  const save = (daysAgo: number) => row(`insert into public.sessions (created_at, protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, grip, fingers, hangs) values ($1,'jlmh','hang','both',10,20,5,1,180,20,'Half crimp','All 4',$2) returning *`,
     [new Date(Date.now() - daysAgo * 864e5).toISOString(), JSON.stringify(log(5, 1, 10))]);
   const all = async () => (await db.query<any>(`select * from public.sessions order by created_at`)).rows.map(asApp);
 
@@ -224,7 +224,7 @@ test('points v4: training regularly earns 10% more, and what scores locks 24 hou
   expect(xs.find(x => x.id === now.id)!.points).toBe(Math.round(5 + 50 * 1.1 * 1.3));
 }, 60000);
 
-test('points v5: protocols are rated by how many days this week they were done, as the app does', async () => {
+test('points v6: sessions score by their settings, light and max-strength by the week, as the app does', async () => {
   const db = new PGlite();
   await db.exec(SUPABASE_STANDINS);
   await db.exec(SCHEMA);
@@ -235,21 +235,54 @@ test('points v5: protocols are rated by how many days this week they were done, 
   // Sydney weeks start Monday 00:00 Sydney time (AEDT, UTC+11, in December)
   expect(+new Date((await one(`select public.scoring_week_start('2026-12-09T05:00:00Z') t`)).t)).toBe(+new Date('2026-12-06T13:00:00Z'));
   expect(+new Date((await one(`select public.scoring_week_start('2026-12-06T12:59:00Z') t`)).t)).toBe(+new Date('2026-11-29T13:00:00Z'));
-  expect((await one(`select public.session_rate($1, 'rep', now()) r`, [U])).r).toBe(1);
-  expect((await one(`select public.session_rate($1, 'max', now()) r`, [U])).r).toBe(1.2);
-  expect((await one(`select public.session_rate($1, 'rec', now()) r`, [U])).r).toBe(3);
+  expect((await one(`select public.session_rate($1, now(), '') r`, [U])).r).toBe(1);
+  expect((await one(`select public.session_rate($1, now(), 'max') r`, [U])).r).toBe(1.4);
+  expect((await one(`select public.session_rate($1, now(), 'light') r`, [U])).r).toBe(1);
+  const load = async (protocol: string, mode: string, hands: string, pct: number, added: number, effort: number) =>
+    (await one(`select public.session_load($1,$2,$3,$4,$5,0,0,$6) l`, [protocol, mode, hands, pct, added, effort])).l;
+  expect(await load('abra', 'hang', 'both', 100, 0, 50)).toBe(0.5);
+  expect(await load('abra', 'hang', 'both', 100, 0, 100)).toBe(0.6);
+  expect(await load('warm', 'hang', 'both', 100, 0, 100)).toBe(1);
+  expect(await load('warm', 'hang', 'both', 120, 14, 50)).toBe(1.2);
+  expect(await load('warm', 'hang', 'both', 100, 0, 0)).toBe(0.4);
+  expect(await load('warm', 'lift', 'L', 100, 0, 50)).toBe(1);
+  expect(await load('max', 'hang', 'both', 100, 0, 30)).toBe(1);
 
-  // Abrahangs and Max Hangs over the last week (as far back as this season allows), each day scored like the app
+  // Abrahangs can't be saved with added weight or an effort over 60%
+  const abra = await one(`insert into public.sessions (protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, added_kg, effort_pct, hangs) values ('abra','hang','both',10,20,10,1,180,20,10,90,$1) returning *`, [JSON.stringify(log(10, 1, 10))]);
+  expect([abra.added_kg, abra.effort_pct, abra.load_pct]).toEqual([0, 60, 100]);
+  expect((await one(`update public.sessions set effort_pct = 80, added_kg = 5 where id = $1 returning added_kg, effort_pct`, [abra.id]))).toEqual({ added_kg: 0, effort_pct: 60 });
+  // a Warm-up of one-hand lifts at full bodyweight scores like the same lifts logged as a Quick Sesh
+  const lifts = JSON.stringify(log(18, 1, 10, 'LR'));
+  const lift = (key: string) => one(`insert into public.sessions (protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, lift_kg, effort_pct, hangs) values ($1,'lift','LR',10,20,18,1,180,20,35,50,$2) returning *`, [key, lifts]);
+  const warmLift = await lift('warm'), quickLift = await lift('jlmh');
+  expect(warmLift.load_pct).toBe(100);
+  expect(await one(`select public.session_work('warm','lift','LR',100,0,0,35,20,'','',1,10,$1::jsonb,50) w`, [lifts])).toEqual({ w: 180 });
+  expect(warmLift.points).toBeGreaterThan(150);
+  await db.query(`delete from public.sessions where id = any($1)`, [[abra.id, warmLift.id, quickLift.id]]);
+
+  // light (Abrahangs) and max-strength (Max Hangs, long rests) sessions over the last week, as far back as this
+  // season allows, each scored like the app
   const seasonStart = +new Date((await one(`select public.current_season_start() t`)).t);
-  const save = (daysAgo: number, key: string, sets: number) => one(`insert into public.sessions (created_at, protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, grip, hangs) values ($1,$2,'hang','both',10,20,$3,1,180,20,'Half crimp',$4) returning id`,
-    [new Date(Date.now() - daysAgo * 864e5).toISOString(), key, sets, JSON.stringify(log(sets, 1, 10))]);
+  const save = (daysAgo: number, key: string, sets: number, rest: number) => one(`insert into public.sessions (created_at, protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, grip, effort_pct, hangs) values ($1,$2,'hang','both',10,$3,$4,1,180,20,'Half crimp',50,$5) returning id`,
+    [new Date(Date.now() - daysAgo * 864e5).toISOString(), key, rest, sets, JSON.stringify(log(sets, 1, 10))]);
   for (let d = 6; d >= 0; d--) if (d === 0 || Date.now() - d * 864e5 > seasonStart + 3600e3) {
-    await save(d, 'abra', 10);
-    if (d % 3 === 0) await save(d, 'max', 5);
+    await save(d, 'abra', 10, 20);
+    if (d % 3 === 0) await save(d, 'max', 5, 180);
   }
   const xs = (await db.query<any>(`select * from public.sessions order by created_at`)).rows.map(asApp);
   for (const x of xs) expect(x.points, `${x.protocolKey} ${x.createdAt}`).toBe(sessionPoints(x as any, xs as any));
-  // each session's rate (a quarter for a 4th Abrahangs day in a week, Max Hangs ×1.2 on its first 3) is the app's
-  for (const x of xs) expect((await one(`select public.session_rate($1, $2, $3) r`, [U, x.protocolKey, x.createdAt])).r, `${x.protocolKey} ${x.createdAt}`)
-    .toBeCloseTo(protocolRate(x as any, xs as any));
+  // each session's kind and rate are the app's
+  for (const x of xs) {
+    const r = await one(`select public.session_kind(c) k, public.session_rate(c.user_id, c.created_at, public.session_kind(c)) r from public.sessions c where c.id = $1`, [x.id]);
+    expect(r.k, `${x.protocolKey} ${x.createdAt}`).toBe(sessionKind(x as any));
+    expect(r.r, `${x.protocolKey} ${x.createdAt}`).toBeCloseTo(sessionRate(x as any, xs as any));
+  }
+  // a fresh Warm-up hang's effort can be fixed and its points follow; a day later it's locked
+  const warm = await one(`insert into public.sessions (protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, effort_pct, hangs) values ('warm','hang','both',10,20,6,1,180,20,50,$1) returning *`, [JSON.stringify(log(6, 1, 10))]);
+  const raised = await one(`update public.sessions set effort_pct = 100 where id = $1 returning effort_pct, points`, [warm.id]);
+  expect(raised.effort_pct).toBe(100);
+  expect(raised.points).toBeGreaterThan(warm.points);
+  const old = xs.find(x => Date.now() - +new Date(x.createdAt) > 30 * 3600e3);
+  if (old) expect((await one(`update public.sessions set effort_pct = 10 where id = $1 returning effort_pct`, [old.id])).effort_pct).toBe(50);
 }, 60000);

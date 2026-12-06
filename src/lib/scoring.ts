@@ -19,8 +19,9 @@
 //                 two-arm bodyweight hang); lifting with one hand, its time counts half, so it earns
 //                 half of that two-arm hang. Capped at 3. A hang counts as at least 0.4; a lift counts only what it
 //                 lifts (at least 0.1, the floor of liftPct). With no bodyweight set, a 70kg climber is
-//                 assumed (target effort % never counts). Abrahangs and Warm-up are light by design
-//                 (feet on or assisted, which people rarely enter as assist), so they count at most 40%.
+//                 assumed. Abrahangs and Warm-up hangs are often feet on, which people rarely enter as
+//                 assist, so unless weight is added their load counts up to the Target effort set (see
+//                 intensity). Abrahangs counts at most 60%.
 //     edge      = 20mm ÷ edge size, clamped 0.6–1.6 (smaller edges score more)
 //     hold      = grip × fingers × one-arm, together at most ×2 (see GRIP_FACTOR, FINGER_FACTOR):
 //                 full crimp ×1.3, half crimp, pinch and sloper ×1.2, open hand and drag ×1.05;
@@ -33,12 +34,14 @@
 //   each session gets what it adds to its day, × 1.1 if there were real sessions (15s+ under
 //   tension) on 2 or more of the 7 days before, + 5 for the day's first real session,
 //   + 10 for the day's first personal best.
-// Points v5 (December 2026): protocols meant for 2–3 days a week can earn about what daily Abrahangs does.
-//   A session's raw points × its protocol's rate (see RATE) before the day's curve: on the first 3 days
-//   you do that protocol in a week (Monday–Sunday, Sydney time; days with a real session of it), short
-//   hard protocols score a little more (Max Hangs ×1.2 and so on), and from the 4th day on Abrahangs
-//   scores a quarter. The weekly flock's birds ignore that Abrahangs cap (see birdPoints), so daily
-//   Abrahangs still brings every bird it did.
+// Points v6 (December 2026): a session scores by what was done, whichever protocol it was logged under,
+// and a hard week of training 2–3 days earns about what a light session every day does.
+//   A session's raw points × its rate (see sessionKind, sessionRate) before the day's curve:
+//     light       = load 60% or less (Abrahangs always is): from the 4th light day of a week (Monday–
+//                   Sunday, Sydney time; a day whose real sessions were all light) it counts a quarter.
+//     max-strength = hangs of 15s or less, 30s or more rest between them, and load × edge at least
+//                   bodyweight on 20mm: × MAX_BOOST on the first 3 such days of a week.
+//   Everything else is ×1. The weekly flock's birds ignore the light cap (see birdPoints).
 // Overall rank = points over the last 28 days + 15 per week of current weekly streak.
 import type { HangResult, Session } from './types';
 import { seasonOf, inSeason, tzParts } from './seasons';
@@ -50,19 +53,26 @@ export const DEFAULT_BW = 70;
  *  the Consistency board, the Training days badges and crew-challenge session counts. */
 export const MIN_TUT = 15;
 
-type Load = Pick<Session, 'mode' | 'loadPct' | 'hands' | 'addedKg' | 'assistKg' | 'liftKg'> & { protocolKey?: string };
-/** Protocols done light by design, and the most they can count for. */
-export const LIGHT_PROTOCOLS = new Set(['abra', 'warm']), LIGHT_CAP = 0.4;
+type Load = Pick<Session, 'mode' | 'loadPct' | 'hands' | 'addedKg' | 'assistKg' | 'liftKg'> & { protocolKey?: string; effortPct?: number };
+/** Protocols whose hangs are often feet on (rarely entered as assist): a hang's load counts up to the Target
+ *  effort set. Their lifts count the weight lifted, like any lift. */
+export const EFFORT_LOAD = new Set(['abra', 'warm']);
+/** Abrahangs are light, feet-on hangs by design: never more than 60% (no added weight, effort at most 60%). */
+export const ABRA_MAX = 0.6;
 type Hold = Pick<Session, 'mode' | 'hands' | 'grip' | 'fingers'>;
 type Sets = Pick<Session, 'hands' | 'hangs' | 'reps' | 'hang'>;
 type Worked = Load & Hold & Sets & Pick<Session, 'edgeMm'>;
-type Scored = Worked & Pick<Session, 'tutS' | 'isPb' | 'createdAt'> & { id?: string };
+type Scored = Worked & Pick<Session, 'tutS' | 'isPb' | 'createdAt' | 'rest'> & { id?: string };
 
-/** Two-arm-equivalent load ÷ bodyweight. */
+/** Two-arm-equivalent load ÷ bodyweight: from the kg entered, except that an Abrahangs or Warm-up hang with no
+ *  added weight (so perhaps feet on) counts up to its Target effort (an effort of 0, not set, counts as the 40%
+ *  floor), and Abrahangs at most 60%. */
 export function intensity(s: Load) {
   const pct = s.loadPct ?? (s.mode === 'lift' ? liftPct(DEFAULT_BW, s.liftKg) : loadPct(DEFAULT_BW, s.addedKg, s.assistKg))!;
-  const raw = (pct / 100) * (s.mode === 'hang' && s.hands !== 'both' ? 2 : 1); // lifts are already per hand × 2
-  return Math.min(LIGHT_PROTOCOLS.has(s.protocolKey ?? '') ? LIGHT_CAP : 3, Math.max(s.mode === 'lift' ? 0.1 : 0.4, raw));
+  const arms = s.mode === 'hang' && s.hands !== 'both' ? 2 : 1; // lifts are already per hand × 2
+  let raw = (pct / 100) * arms;
+  if (s.mode === 'hang' && EFFORT_LOAD.has(s.protocolKey ?? '') && s.effortPct != null && !(s.addedKg > 0)) raw = Math.min(raw, (s.effortPct / 100) * arms);
+  return Math.min(s.protocolKey === 'abra' ? ABRA_MAX : 3, Math.max(s.mode === 'lift' ? 0.1 : 0.4, raw));
 }
 export const edgeFactor = (mm: number) => Math.min(1.6, Math.max(0.6, 20 / Math.max(1, mm)));
 
@@ -109,14 +119,24 @@ export function sessionWork(s: Worked) {
 export const DAY_FULL = 200;
 const curve = (w: number) => (w <= DAY_FULL ? w : DAY_FULL + 75 * Math.log(1 + (w - DAY_FULL) / 75));
 export const qualifies = (s: Pick<Session, 'tutS'>) => s.tutS >= MIN_TUT;
-/** Points v5: a protocol's rate on the first RATE_DAYS days you do it each week, and after that.
- *  Short hard protocols (2–3 days a week) are boosted so a recommended week earns about what daily
- *  Abrahangs does; Abrahangs, which can be done daily, counts a quarter after its first 3 days a week.
- *  Any other protocol (your own included) is ×1. The database's session_rate() is the same table. */
-export const RATE: Record<string, readonly [first: number, after: number]> = {
-  abra: [1, 0.25], max: [1.2, 1], min: [1.1, 1], s753: [1.3, 1], dens: [1.1, 1], dead: [1.5, 1], rec: [3, 1], beg: [3, 1],
-};
+/** Points v6: a session is light at this load or less (see sessionKind). */
+export const LIGHT_LOAD = 0.6;
+/** A light session from the 4th light day of a week counts this much. */
+export const LIGHT_AFTER = 0.25;
+/** A max-strength session on one of the first 3 such days of a week counts this much. */
+export const MAX_BOOST = 1.4;
+/** Days a week at the usual rate (light) or boosted (max-strength). */
 export const RATE_DAYS = 3;
+export type Kind = 'light' | 'max' | '';
+type Kinded = Load & Pick<Session, 'edgeMm' | 'hang' | 'rest'>;
+/** What a session was, from its settings alone (never its protocol's name, apart from the Abrahangs and
+ *  Warm-up load rules in intensity): light (load 60% or less), max-strength (hangs of 15s or less with 30s+
+ *  rest, at least bodyweight on 20mm: load × edge ≥ 1), or neither. The database's session_kind() is the same. */
+export function sessionKind(s: Kinded): Kind {
+  const load = intensity(s);
+  if (load <= LIGHT_LOAD) return 'light';
+  return s.hang <= 15 && s.rest >= 30 && load * edgeFactor(s.edgeMm) >= 1 ? 'max' : '';
+}
 /** Points × this when there were real sessions on at least REGULAR_DAYS of the 7 days before. */
 export const REGULAR_BONUS = 1.1, REGULAR_DAYS = 2;
 
@@ -133,19 +153,25 @@ const WEEK_MS = 9 * 864e5; // a quick filter before working out Sydney days: mor
 
 /** Monday of the scoring week that `day` is in (Sydney calendar days, like the day itself). */
 export function scoringWeek(day: string) { return shiftDay(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)); }
-/** The rate `s` scores at (see RATE): it depends on how many earlier days this week (Monday–Sunday) had a
- *  real session of the same protocol, never on their points. For the flock's birds (`birds`) a rate below 1
- *  (the Abrahangs cap) counts as 1. */
-export function protocolRate(s: Pick<Session, 'createdAt'> & { protocolKey?: string }, others: readonly (Pick<Session, 'createdAt' | 'tutS'> & { protocolKey?: string })[], birds = false) {
-  const r = RATE[s.protocolKey ?? ''];
-  if (!r) return 1;
-  const day = scoringDay(s.createdAt), from = scoringWeek(day), t = +new Date(s.createdAt), days = new Set<string>();
+/** The rate `s` scores at (see sessionKind): a light session counts a quarter once 3 earlier days this week
+ *  (Monday–Sunday) had only light real sessions; a max-strength one is boosted while fewer than 3 earlier days
+ *  this week had a max-strength real session. It depends on the other sessions' settings, never their points.
+ *  For the flock's birds (`birds`) a rate below 1 (the light cap) counts as 1. */
+export function sessionRate(s: Kinded & Pick<Session, 'createdAt'>, others: readonly (Kinded & Pick<Session, 'createdAt' | 'tutS'>)[], birds = false) {
+  const kind = sessionKind(s);
+  if (!kind) return 1;
+  const day = scoringDay(s.createdAt), from = scoringWeek(day), t = +new Date(s.createdAt);
+  const days = new Map<string, { light: boolean; other: boolean; max: boolean }>();
   for (const o of others) {
-    if (o.protocolKey !== s.protocolKey || !qualifies(o) || Math.abs(+new Date(o.createdAt) - t) > WEEK_MS) continue;
+    if (!qualifies(o) || Math.abs(+new Date(o.createdAt) - t) > WEEK_MS) continue;
     const d = scoringDay(o.createdAt);
-    if (d >= from && d < day) days.add(d);
+    if (d < from || d >= day) continue;
+    const k = sessionKind(o), x = days.get(d) ?? days.set(d, { light: false, other: false, max: false }).get(d)!;
+    if (k === 'light') x.light = true; else x.other = true;
+    if (k === 'max') x.max = true;
   }
-  const rate = days.size < RATE_DAYS ? r[0] : r[1];
+  const n = [...days.values()].filter(x => kind === 'max' ? x.max : x.light && !x.other).length;
+  const rate = kind === 'max' ? (n < RATE_DAYS ? MAX_BOOST : 1) : (n < RATE_DAYS ? 1 : LIGHT_AFTER);
   return birds ? Math.max(1, rate) : rate;
 }
 
@@ -162,28 +188,29 @@ export function trainedRegularly(day: string, others: readonly Pick<Session, 'cr
 }
 
 /** Points for `s`, given the same climber's other sessions (any day: earlier the same day for what it adds,
- *  earlier this week for its protocol's rate, the 7 days before for the regular-training bonus).
- *  `birds`: as the flock counts them, without the Abrahangs cap (see birdPoints). */
+ *  earlier this week for its rate, the 7 days before for the regular-training bonus).
+ *  `birds`: as the flock counts them, without the light cap (see birdPoints). */
 export function sessionPoints(s: Scored, others: readonly Scored[] = [], birds = false) {
   const day = scoringDay(s.createdAt), t = +new Date(s.createdAt);
   const near = others.filter(o => o !== s && (o.id == null || o.id !== s.id) && Math.abs(+new Date(o.createdAt) - t) <= WEEK_MS);
   const earlier = near.filter(o => before(o, s) && scoringDay(o.createdAt) === day);
-  const work = (x: Scored) => sessionWork(x) * protocolRate(x, near, birds); // only earlier days count for the rate, so x itself never does
+  const work = (x: Scored) => sessionWork(x) * sessionRate(x, near, birds); // only earlier days count for the rate, so x itself never does
   const w0 = earlier.reduce((a, o) => a + work(o), 0);
   const gain = curve(w0 + work(s)) - curve(w0);
   const showUp = qualifies(s) && !earlier.some(qualifies) ? 5 : 0;
   const pb = s.isPb && !earlier.some(o => o.isPb) ? 10 : 0;
   return Math.round(showUp + gain * (trainedRegularly(day, near) ? REGULAR_BONUS : 1) + pb);
 }
-/** What `s` brings to the weekly flock: its points, plus whatever the Abrahangs cap took off (birds count
- *  every session in full). `mine`: the same climber's sessions. */
+/** What `s` brings to the weekly flock: its points, plus whatever the light cap took off (birds count every
+ *  session in full). `mine`: the same climber's sessions. */
 export function birdPoints(s: Scored & Pick<Session, 'points' | 'userId'>, mine: readonly Scored[]) {
-  if (!mine.some(o => o.protocolKey === 'abra') && s.protocolKey !== 'abra') return s.points; // the cap is Abrahangs' only
+  const day = scoringDay(s.createdAt);
+  if (!mine.some(o => sessionKind(o) === 'light' && scoringDay(o.createdAt) === day)) return s.points; // only light sessions are ever capped, and only their own day's points depend on them
   return s.points + Math.max(0, sessionPoints(s, mine, true) - sessionPoints(s, mine));
 }
 /** Re-score `userId`'s sessions on `day` and the 7 days after it in place, after a save, edit or delete
- *  (later sessions that day depend on what came before, the rest of the week's on how many days each
- *  protocol was done, and the next week's on whether you trained). */
+ *  (later sessions that day depend on what came before, the rest of the week's on how many light and
+ *  max-strength days came before, and the next week's on whether you trained). */
 export function rescoreFrom(sessions: Session[], userId: string, day: string) {
   const mine = sessions.filter(s => s.userId === userId), last = shiftDay(day, 7);
   for (const s of mine) { const d = scoringDay(s.createdAt); if (d >= day && d <= last) s.points = sessionPoints(s, mine); }
