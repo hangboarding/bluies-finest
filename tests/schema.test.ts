@@ -174,7 +174,7 @@ test('a lift counts only the weight lifted, and a session logged as a hang by mi
   expect(bare.load_pct).toBe(100);
   expect((await row(`update public.sessions set mode = 'lift' where id = $1 returning load_pct`, [bare.id])).load_pct).toBe(10); // the floor
 
-  // a light lift scores only what it lifts (no 40% floor, unlike a hang), exactly as the app works it out
+  // a light lift (14%) scores as light work, exactly as the app works it out
   const U2 = '22222222-2222-2222-2222-222222222222';
   await db.query(`insert into auth.users (id, email, raw_user_meta_data) values ($1, 'd@example.test', '{"name":"Dee","invite":"BLUIES","invite_code":"BLUIES","code":"BLUIES"}')`, [U2]);
   await db.query(`update public.private_data set bodyweight_kg = 70 where id = $1`, [U2]);
@@ -183,7 +183,7 @@ test('a lift counts only the weight lifted, and a session logged as a hang by mi
   expect(light.load_pct).toBe(14);
   const app = asApp(light);
   expect(light.points).toBe(sessionPoints(app as any, [app as any]));
-  expect(light.points).toBeLessThan(sessionPoints({ ...app, loadPct: 40 } as any, []));
+  expect(light.points).toBe(6); // 14% is a light session (points v7): 1 per 10s held, 6 × 10s
 }, 60000);
 
 test('points v4: training regularly earns 10% more, and what scores locks 24 hours after a session', async () => {
@@ -224,7 +224,7 @@ test('points v4: training regularly earns 10% more, and what scores locks 24 hou
   expect(xs.find(x => x.id === now.id)!.points).toBe(Math.round(5 + 50 * 1.1 * 1.3));
 }, 60000);
 
-test('points v6: sessions score by their settings, light and max-strength by the week, as the app does', async () => {
+test('points v6–v7: sessions score by their settings, light and max-strength sessions as the app does', async () => {
   const db = new PGlite();
   await db.exec(SUPABASE_STANDINS);
   await db.exec(SCHEMA);
@@ -259,7 +259,12 @@ test('points v6: sessions score by their settings, light and max-strength by the
   expect(warmLift.load_pct).toBe(100);
   expect(await one(`select public.session_work('warm','lift','LR',100,0,0,35,20,'','',1,10,$1::jsonb,50) w`, [lifts])).toEqual({ w: 180 });
   expect(warmLift.points).toBeGreaterThan(150);
-  await db.query(`delete from public.sessions where id = any($1)`, [[abra.id, warmLift.id, quickLift.id]]);
+  // points v7: light sessions earn 1 per 10s held, at most 30 a day between them
+  expect(abra.points).toBe(10);
+  const lots = await one(`insert into public.sessions (protocol_key, mode, hands, hang, rest, sets, reps, set_rest, edge_mm, effort_pct, hangs) values ('abra','hang','both',10,20,40,1,180,20,50,$1) returning points`, [JSON.stringify(log(40, 1, 10))]);
+  expect(lots.points).toBe(20); // the day's other 10 went to the first one
+  await db.query(`delete from public.sessions where protocol_key = 'abra'`);
+  await db.query(`delete from public.sessions where id = any($1)`, [[warmLift.id, quickLift.id]]);
 
   // light (Abrahangs) and max-strength (Max Hangs, long rests) sessions over the last week, as far back as this
   // season allows, each scored like the app

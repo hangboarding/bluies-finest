@@ -2,8 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { speciesOfWeek, weekIndex, crewFlock, flockSize, newBirds, markSeen, flockEnds, SPECIES_ORDER, ROTATION, BANDS, chooseBird, chosenBird, rotationOf, weekNames } from '../src/lib/flock';
 import { FACTS } from '../src/aviary/facts';
 import type { Profile } from '../src/lib/types';
-import { sessionAt, hang } from './helpers';
-import { rescoreFrom, scoringDay } from '../src/lib/scoring';
+import { sessionAt } from './helpers';
 
 const prof = (id: string, joined: string): Profile => ({ id, name: id.toUpperCase(), avatarUrl: null, isAdmin: false, createdAt: joined });
 const profiles = new Map([prof('a', '2026-01-01T00:00:00Z'), prof('b', '2026-02-01T00:00:00Z'), prof('c', '2026-03-01T00:00:00Z')].map(p => [p.id, p]));
@@ -108,15 +107,6 @@ describe('the crew flock', () => {
   });
   it('is empty at the start of a new week', () => {
     expect(crewFlock(xs, profiles, new Date(2026, 10, 30, 8))).toEqual([]);
-  });
-  it('counts light sessions in full, though the boards count a quarter from the 4th light day of a week', () => {
-    // Abrahangs Mon–Thu (09:00 London = 20:00 Sydney, the same day): 10 × 10s at 50% = 50 each
-    const abra = [23, 24, 25, 26].map(d => sessionAt(2026, 11, d, 9, { userId: 'a', protocolKey: 'abra', loadPct: 100, effortPct: 50, grip: '', reps: 1, hang: 10, tutS: 100,
-      hangs: Array.from({ length: 10 }, (_, i) => hang({ set: i + 1 })) }));
-    rescoreFrom(abra, 'a', scoringDay(abra[0]!.createdAt));
-    expect(abra.map(s => s.points)).toEqual([55, 55, 60, 19]); // the board: Thursday is a quarter
-    const m = crewFlock(abra, profiles, new Date(2026, 10, 27, 12));
-    expect(m.map(x => [x.userId, x.points, x.birds])).toEqual([['a', 55 + 55 + 60 + 60, 7]]);
   });
 });
 

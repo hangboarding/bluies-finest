@@ -34,14 +34,15 @@
 //   each session gets what it adds to its day, × 1.1 if there were real sessions (15s+ under
 //   tension) on 2 or more of the 7 days before, + 5 for the day's first real session,
 //   + 10 for the day's first personal best.
-// Points v6 (December 2026): a session scores by what was done, whichever protocol it was logged under,
-// and a hard week of training 2–3 days earns about what a light session every day does.
-//   A session's raw points × its rate (see sessionKind, sessionRate) before the day's curve:
-//     light       = load 60% or less (Abrahangs always is): from the 4th light day of a week (Monday–
-//                   Sunday, Sydney time; a day whose real sessions were all light) it counts a quarter.
-//     max-strength = hangs of 15s or less, 30s or more rest between them, and load × edge at least
-//                   bodyweight on 20mm: × MAX_BOOST on the first 3 such days of a week.
-//   Everything else is ×1. The weekly flock's birds ignore the light cap (see birdPoints).
+// Points v6 (December 2026): a session scores by what was done, whichever protocol it was logged under.
+// Points v7 (December 2026): light work can't out-earn hard training.
+//   light        = load 60% or less (Abrahangs always is): 1 point for every 10s held (one Abrahang), at
+//                  most 30 a day (210 a week), with no show-up, PB or regular-training bonus (lightUnits).
+//                  The day's other sessions are scored as if the light ones weren't there.
+//   max-strength = hangs of 15s or less, 30s or more rest between them, and load × edge at least
+//                  bodyweight on 20mm: raw points × MAX_BOOST on the first 3 such days of a week (Monday–
+//                  Sunday, Sydney time), before the day's curve (see sessionRate).
+//   Everything else scores as above. The weekly flock's birds come from the same points.
 // Overall rank = points over the last 28 days + 15 per week of current weekly streak.
 import type { HangResult, Session } from './types';
 import { seasonOf, inSeason, tzParts } from './seasons';
@@ -121,8 +122,8 @@ const curve = (w: number) => (w <= DAY_FULL ? w : DAY_FULL + 75 * Math.log(1 + (
 export const qualifies = (s: Pick<Session, 'tutS'>) => s.tutS >= MIN_TUT;
 /** Points v6: a session is light at this load or less (see sessionKind). */
 export const LIGHT_LOAD = 0.6;
-/** A light session from the 4th light day of a week counts this much. */
-export const LIGHT_AFTER = 0.25;
+/** Points v7: the most light sessions can earn in a day (30 Abrahangs; 210 a week). */
+export const LIGHT_DAY_MAX = 30;
 /** A max-strength session on one of the first 3 such days of a week counts this much. */
 export const MAX_BOOST = 1.4;
 /** Days a week at the usual rate (light) or boosted (max-strength). */
@@ -153,27 +154,22 @@ const WEEK_MS = 9 * 864e5; // a quick filter before working out Sydney days: mor
 
 /** Monday of the scoring week that `day` is in (Sydney calendar days, like the day itself). */
 export function scoringWeek(day: string) { return shiftDay(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)); }
-/** The rate `s` scores at (see sessionKind): a light session counts a quarter once 3 earlier days this week
- *  (Monday–Sunday) had only light real sessions; a max-strength one is boosted while fewer than 3 earlier days
- *  this week had a max-strength real session. It depends on the other sessions' settings, never their points.
- *  For the flock's birds (`birds`) a rate below 1 (the light cap) counts as 1. */
-export function sessionRate(s: Kinded & Pick<Session, 'createdAt'>, others: readonly (Kinded & Pick<Session, 'createdAt' | 'tutS'>)[], birds = false) {
-  const kind = sessionKind(s);
-  if (!kind) return 1;
-  const day = scoringDay(s.createdAt), from = scoringWeek(day), t = +new Date(s.createdAt);
-  const days = new Map<string, { light: boolean; other: boolean; max: boolean }>();
+/** The rate a max-strength session scores at (see sessionKind): boosted while fewer than 3 earlier days this
+ *  week (Monday–Sunday) had a max-strength real session. It depends on the other sessions' settings, never
+ *  their points. Anything else is ×1 (light sessions score by lightPoints instead). */
+export function sessionRate(s: Kinded & Pick<Session, 'createdAt'>, others: readonly (Kinded & Pick<Session, 'createdAt' | 'tutS'>)[]) {
+  if (sessionKind(s) !== 'max') return 1;
+  const day = scoringDay(s.createdAt), from = scoringWeek(day), t = +new Date(s.createdAt), days = new Set<string>();
   for (const o of others) {
     if (!qualifies(o) || Math.abs(+new Date(o.createdAt) - t) > WEEK_MS) continue;
     const d = scoringDay(o.createdAt);
-    if (d < from || d >= day) continue;
-    const k = sessionKind(o), x = days.get(d) ?? days.set(d, { light: false, other: false, max: false }).get(d)!;
-    if (k === 'light') x.light = true; else x.other = true;
-    if (k === 'max') x.max = true;
+    if (d >= from && d < day && sessionKind(o) === 'max') days.add(d);
   }
-  const n = [...days.values()].filter(x => kind === 'max' ? x.max : x.light && !x.other).length;
-  const rate = kind === 'max' ? (n < RATE_DAYS ? MAX_BOOST : 1) : (n < RATE_DAYS ? 1 : LIGHT_AFTER);
-  return birds ? Math.max(1, rate) : rate;
+  return days.size < RATE_DAYS ? MAX_BOOST : 1;
 }
+/** A light session's points before the daily cap: 1 for every 10 seconds held (one standard Abrahang). A one-arm
+ *  hang's time counts half, per arm, so left + right together count like one two-arm hang. */
+export const lightUnits = (s: Pick<Session, 'tutS' | 'hands'>) => (s.tutS * (s.hands === 'both' ? 1 : 0.5)) / 10;
 
 /** Trained regularly: real sessions on at least 2 different days of the 7 before `day`. */
 export function trainedRegularly(day: string, others: readonly Pick<Session, 'createdAt' | 'tutS'>[]) {
@@ -188,29 +184,29 @@ export function trainedRegularly(day: string, others: readonly Pick<Session, 'cr
 }
 
 /** Points for `s`, given the same climber's other sessions (any day: earlier the same day for what it adds,
- *  earlier this week for its rate, the 7 days before for the regular-training bonus).
- *  `birds`: as the flock counts them, without the light cap (see birdPoints). */
-export function sessionPoints(s: Scored, others: readonly Scored[] = [], birds = false) {
+ *  earlier this week for its rate, the 7 days before for the regular-training bonus). A light session earns
+ *  what it adds to the day's light points (lightUnits, at most LIGHT_DAY_MAX a day) and nothing else; every
+ *  other session is scored as if the day's light sessions weren't there (they don't take its show-up 5 or PB 10). */
+export function sessionPoints(s: Scored, others: readonly Scored[] = []) {
   const day = scoringDay(s.createdAt), t = +new Date(s.createdAt);
   const near = others.filter(o => o !== s && (o.id == null || o.id !== s.id) && Math.abs(+new Date(o.createdAt) - t) <= WEEK_MS);
   const earlier = near.filter(o => before(o, s) && scoringDay(o.createdAt) === day);
-  const work = (x: Scored) => sessionWork(x) * sessionRate(x, near, birds); // only earlier days count for the rate, so x itself never does
-  const w0 = earlier.reduce((a, o) => a + work(o), 0);
+  const light = (x: Scored) => sessionKind(x) === 'light';
+  if (light(s)) {
+    const l0 = earlier.filter(light).reduce((a, o) => a + lightUnits(o), 0);
+    return Math.round(Math.min(LIGHT_DAY_MAX, l0 + lightUnits(s)) - Math.min(LIGHT_DAY_MAX, l0));
+  }
+  const heavier = earlier.filter(o => !light(o));
+  const work = (x: Scored) => sessionWork(x) * sessionRate(x, near); // only earlier days count for the rate, so x itself never does
+  const w0 = heavier.reduce((a, o) => a + work(o), 0);
   const gain = curve(w0 + work(s)) - curve(w0);
-  const showUp = qualifies(s) && !earlier.some(qualifies) ? 5 : 0;
-  const pb = s.isPb && !earlier.some(o => o.isPb) ? 10 : 0;
+  const showUp = qualifies(s) && !heavier.some(qualifies) ? 5 : 0;
+  const pb = s.isPb && !heavier.some(o => o.isPb) ? 10 : 0;
   return Math.round(showUp + gain * (trainedRegularly(day, near) ? REGULAR_BONUS : 1) + pb);
 }
-/** What `s` brings to the weekly flock: its points, plus whatever the light cap took off (birds count every
- *  session in full). `mine`: the same climber's sessions. */
-export function birdPoints(s: Scored & Pick<Session, 'points' | 'userId'>, mine: readonly Scored[]) {
-  const day = scoringDay(s.createdAt);
-  if (!mine.some(o => sessionKind(o) === 'light' && scoringDay(o.createdAt) === day)) return s.points; // only light sessions are ever capped, and only their own day's points depend on them
-  return s.points + Math.max(0, sessionPoints(s, mine, true) - sessionPoints(s, mine));
-}
 /** Re-score `userId`'s sessions on `day` and the 7 days after it in place, after a save, edit or delete
- *  (later sessions that day depend on what came before, the rest of the week's on how many light and
- *  max-strength days came before, and the next week's on whether you trained). */
+ *  (later sessions that day depend on what came before, the rest of the week's on how many max-strength
+ *  days came before, and the next week's on whether you trained). */
 export function rescoreFrom(sessions: Session[], userId: string, day: string) {
   const mine = sessions.filter(s => s.userId === userId), last = shiftDay(day, 7);
   for (const s of mine) { const d = scoringDay(s.createdAt); if (d >= day && d <= last) s.points = sessionPoints(s, mine); }

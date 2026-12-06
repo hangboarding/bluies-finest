@@ -72,10 +72,10 @@ Harder training earns more, and there's nothing to gain from gaming it.
   - **Abrahangs and Warm-up hangs** are often done feet on, which people rarely enter as assist, so unless weight is added their load counts up to the **Target effort** you set (set 100% for a full-bodyweight hang). Abrahangs is light by design: no added weight, effort at most 60%, and it counts at most 60%. Lifts always count the weight lifted, whatever the protocol.
 - **Points are scored per day.** The first 200 points of a day count in full; past that, more still scores more but each extra point is worth less. Each session gets what it adds to its day, so splitting training into lots of little sessions earns nothing extra.
   - **Training regularly:** 10% more when you trained (15s or more under tension) on 2 or more of the 7 days before.
-- **A hard week of 2–3 days earns about what a light session every day does** (points v6). It goes by what you did, never the protocol's name, and by the week (Monday–Sunday, Sydney time):
-  - **Light sessions** (load 60% of bodyweight or less, which every Abrahangs session is) count a quarter from the 4th day of a week whose sessions were all light.
-  - **Max-strength sessions** (hangs of 15s or less with 30s or more rest, at least as hard as bodyweight on a 20mm edge) count ×1.4 on the first 3 days of a week you do one.
-  - Daily Abrahangs then earns about 265 a week, and Max Hangs twice a week about 250 (about 305 with warm-ups). The weekly flock's birds count light sessions in full.
+- **Light work can't out-earn hard training** (points v6–v7). It goes by what you did, never the protocol's name:
+  - **Light sessions** (load 60% of bodyweight or less, which every Abrahangs session is) earn 1 point for every 10 seconds held (one Abrahang), at most 30 a day (210 a week), with no show-up, PB or regular-training bonus. They don't affect the day's other sessions, which score as if they weren't there.
+  - **Max-strength sessions** (hangs of 15s or less with 30s or more rest, at least as hard as bodyweight on a 20mm edge) count ×1.4 on the first 3 days of a week (Monday–Sunday, Sydney time) you do one.
+  - Max Hangs twice a week earns about 250 a week; 10 Abrahangs a day earns 70, and no amount of daily Abrahangs more than 210. The weekly flock's birds come from the same points.
   - +5 for the day's first session with 15s or more under tension, and +10 for the day's first personal best (checked on the server).
 - Points are calculated on the server, so they can't be faked. A session's load, Target effort, edge, grip and fingers can be fixed in Edit session for 24 hours, then they're locked, and a finished season's points never change.
 - **Overall rank** = points from the last 28 days, plus 15 for each week of your current streak (a streak week means training on 2 or more different days).

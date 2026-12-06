@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   weekStart, addDays, parseDayKey, weekStreak, bestDayRun, dayKey,
   sessionPoints, intensity, edgeFactor, loadPct, liftPct, CATEGORIES, sessionWork, rescoreFrom, scoringDay, completedSets,
-  setPoints, holdFactor, trainedRegularly, scoringLocked, sessionRate, sessionKind, birdPoints, scoringWeek, MAX_BOOST, LIGHT_AFTER,
+  setPoints, holdFactor, trainedRegularly, scoringLocked, sessionRate, sessionKind, lightUnits, scoringWeek, MAX_BOOST, LIGHT_DAY_MAX,
 } from '../src/lib/scoring';
 import { session, sessionAt } from './helpers';
 import type { HangResult, Session } from '../src/lib/types';
@@ -434,7 +434,7 @@ describe('points (v4: every set scores)', () => {
     expect(scoringLocked({ createdAt: '2026-08-31T13:00:00.000Z' }, new Date('2026-08-31T20:00:00.000Z'))).toBe(true);
   });
 
-  describe('points v6: light and max-strength sessions, by their settings', () => {
+  describe('points v6–v7: light and max-strength sessions, by their settings', () => {
     // 12:00 Sydney on a day of the week Mon 16 – Sun 22 Nov 2026 (then Mon 23 starts the next)
     const at = (d: number, over: Partial<Session> = {}, hangs?: HangResult[]) =>
       logged({ userId: 'u', createdAt: `2026-11-${String(d).padStart(2, '0')}T01:00:00.000Z`, ...over }, hangs);
@@ -455,22 +455,40 @@ describe('points (v4: every set scores)', () => {
       expect(sessionKind(at(16, { mode: 'lift', liftKg: 35, loadPct: 100, hang: 3, rest: 120 }))).toBe('max');
     });
 
-    it('a light session counts a quarter from the 4th light-only day of a week', () => {
-      const wk = [16, 17, 18, 19, 22].map(d => abra(d));
-      expect(wk.map(s => sessionRate(s, wk))).toEqual([1, 1, 1, LIGHT_AFTER, LIGHT_AFTER]);
-      expect(sessionPoints(wk[0]!, wk)).toBe(55);                                    // 5 + 50
-      expect(sessionPoints(wk[3]!, wk)).toBe(Math.round(5 + 50 * 0.25 * 1.1));       // 19: a quarter (and trained regularly)
-      expect(sessionRate(abra(23), [...wk, abra(23)])).toBe(1);                       // a new week starts fresh
-      // a day with something heavier as well isn't a light day: it's a warm-up
-      expect(sessionRate(abra(19), [abra(16), max(16), abra(17), abra(18)])).toBe(1);
-      expect(sessionRate(abra(19), [abra(16), abra(16, { id: 'mon2' }), abra(17)])).toBe(1); // Monday twice is one day
-      const short = abra(17); short.tutS = 10;
-      expect(sessionRate(abra(19), [abra(16), short, abra(18)])).toBe(1);             // a 10s session doesn't use a day
-      const three = [abra(16), abra(17), at(18, { protocolKey: 'warm', effortPct: 50 })]; // any light session counts, whatever its protocol
-      expect(sessionRate(abra(0, { createdAt: '2026-11-22T12:30:00.000Z' }), three)).toBe(LIGHT_AFTER); // Sun 23:30 Sydney
-      expect(sessionRate(abra(0, { createdAt: '2026-11-22T13:30:00.000Z' }), three)).toBe(1);           // Mon 00:30 Sydney
+    it('a light session earns 1 point per 10s held, at most 30 a day, and nothing else', () => {
+      expect(LIGHT_DAY_MAX).toBe(30);
+      expect(sessionPoints(abra(16))).toBe(10);                                       // 10 Abrahangs: 10, no show-up 5
+      expect(sessionPoints(abra(16, { isPb: true }))).toBe(10);                       // nor a PB 10
+      const many = at(16, { protocolKey: 'abra', effortPct: 50 }, log(26, 1, 10));
+      expect(sessionPoints(many)).toBe(26);                                          // 26 Abrahangs: 26
+      expect(sessionPoints(at(16, { protocolKey: 'abra', effortPct: 50 }, log(40, 1, 10)))).toBe(30); // never more than 30
+      // the 30 is for the whole day: a second light session that day earns what's left
+      const am = abra(16, { createdAt: '2026-11-15T21:00:00.000Z' }), pm = at(16, { protocolKey: 'warm', effortPct: 50 }, log(25, 1, 10));
+      expect(sessionPoints(pm, [am, pm])).toBe(20);
+      expect(lightUnits({ tutS: 95, hands: 'both' })).toBe(9.5);
+      expect(lightUnits({ tutS: 100, hands: 'LR' })).toBe(5);                         // left + right count like one two-arm hang
+      // a week of daily light sessions, however many hangs, earns at most 210 (no weekly cap or bonuses on top)
+      const wk = [16, 17, 18, 19, 20, 21, 22].map(d => at(d, { protocolKey: 'abra', effortPct: 60 }, log(26, 1, 10)));
+      expect(wk.reduce((a, x) => a + sessionPoints(x, wk), 0)).toBe(26 * 7);
+    });
+
+    it('the day’s other sessions score as if its light sessions weren’t there', () => {
+      const light = abra(16, { createdAt: '2026-11-15T21:00:00.000Z' });              // 08:00 Sydney
+      const hard = max(16);                                                            // 12:00 Sydney
+      expect(sessionPoints(hard, [light, hard])).toBe(sessionPoints(hard, [hard]));    // still gets the show-up 5
+      expect(sessionPoints(light, [light, hard])).toBe(10);
+      // a hard Warm-up isn't light: it scores like any other session
+      expect(sessionPoints(at(16, { protocolKey: 'warm', effortPct: 100 }))).toBe(55);
+      // light days still count as training for the regular-training bonus
+      expect(sessionPoints(max(19), [abra(16), abra(17), max(19)])).toBe(Math.round(5 + 50 * 1.4 * 1.1));
+    });
+
+    it('weeks run Monday to Sunday on Sydney time', () => {
       expect(scoringWeek('2026-11-22')).toBe('2026-11-16');
       expect(scoringWeek('2026-11-23')).toBe('2026-11-23');
+      const three = [max(16), max(17), max(18)];
+      expect(sessionRate(max(0, { createdAt: '2026-11-22T12:30:00.000Z' }), three)).toBe(1);         // Sun 23:30 Sydney
+      expect(sessionRate(max(0, { createdAt: '2026-11-22T13:30:00.000Z' }), three)).toBe(MAX_BOOST); // Mon 00:30 Sydney
     });
 
     it('a max-strength session is boosted on the first 3 such days of a week', () => {
@@ -480,31 +498,30 @@ describe('points (v4: every set scores)', () => {
       expect(sessionRate(max(19), [max(16), max(16, { id: 'mon2' }), max(17)])).toBe(MAX_BOOST);
       expect(sessionPoints(max(16))).toBe(Math.round(5 + 50 * 1.4));
       expect(sessionRate(at(16), [])).toBe(1);                                        // anything else is ×1
+      expect(sessionRate(abra(16), [])).toBe(1);
+      const short = max(17); short.tutS = 10;
+      expect(sessionRate(max(19), [max(16), short, max(18)])).toBe(MAX_BOOST);       // a 10s session doesn't use a day
     });
 
-    it('a hard week of 2 days earns about what a light session every day does', () => {
+    it('a hard week of 2 days out-earns any amount of daily light work', () => {
       const week = (make: (d: number) => Session, days: number[]) => {
         const all = [0, 7, 14].flatMap(w => days.map(d => make(9 + w + d)));        // three weeks from Mon 9 Nov, score the last
         return all.filter(s => s.createdAt >= '2026-11-23').reduce((a, s) => a + sessionPoints(s, all), 0);
       };
       const daily = week(d => abra(d, { grip: 'Open' }), [0, 1, 2, 3, 4, 5, 6]);
       const maxTwice = week(d => max(d, { loadPct: 130, grip: 'Half crimp' }), [0, 3]);
-      expect(daily).toBe(265);     // was 357 (points v4), 221 (v5)
-      expect(maxTwice).toBe(250);  // was 182 (v4), 216 (v5)
+      expect(daily).toBe(70);      // 10 a day: was 357 (points v4), 221 (v5), 265 (v6)
+      expect(maxTwice).toBe(250);  // was 182 (v4), 216 (v5), 250 (v6)
     });
 
-    it('rescoreFrom re-scores the rest of the week, and birds count light sessions in full', () => {
-      const wk = [16, 17, 18, 19].map(d => abra(d));
+    it('rescoreFrom re-scores the rest of the day and week', () => {
+      const am = at(16, { protocolKey: 'abra', effortPct: 50, createdAt: '2026-11-15T21:00:00.000Z' }, log(25, 1, 10));
+      const pm = abra(16), wk = [am, pm, max(17), max(18), max(19), max(20)];
       rescoreFrom(wk, 'u', '2026-11-16');
-      expect(wk[3]!.points).toBe(19);
-      expect(birdPoints(wk[3]!, wk)).toBe(Math.round(5 + 50 * 1.1));   // 60, as if there were no cap
-      expect(birdPoints(wk[0]!, wk)).toBe(wk[0]!.points);               // nothing capped: the same
-      const m = max(20); m.points = sessionPoints(m, wk);
-      expect(birdPoints(m, [...wk, m])).toBe(m.points);
-      // removing Tuesday leaves Thursday as the 3rd light day: full points again
-      const rest = wk.filter((_, i) => i !== 1);
-      rescoreFrom(rest, 'u', '2026-11-17');
-      expect(rest[2]!.points).toBe(60);
+      expect([wk[1]!.points, wk[5]!.points]).toEqual([5, Math.round(5 + 50 * 1.1)]); // 25 + 5 = the day's 30; Friday is a 4th max day
+      const rest = wk.filter((_, i) => i !== 0 && i !== 2);                            // removing the morning and Tuesday
+      rescoreFrom(rest, 'u', '2026-11-16');
+      expect([rest[0]!.points, rest.at(-1)!.points]).toEqual([10, Math.round(5 + 50 * 1.4 * 1.1)]);
     });
   });
 });
