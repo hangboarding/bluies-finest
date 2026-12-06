@@ -40,8 +40,10 @@
 //                  most 30 a day (210 a week), with no show-up, PB or regular-training bonus (lightUnits).
 //                  The day's other sessions are scored as if the light ones weren't there.
 //   max-strength = hangs of 15s or less, 30s or more rest between them, and load × edge at least
-//                  bodyweight on 20mm: raw points × MAX_BOOST on the first 3 such days of a week (Monday–
-//                  Sunday, Sydney time), before the day's curve (see sessionRate).
+//                  bodyweight on 20mm: the day's first one × MAX_BOOST (raw points, before the day's curve)
+//                  on the first 3 such days of a week (Monday–Sunday, Sydney time; see sessionRate).
+// Points v8 (December 2026): Target effort on a one-arm Abrahangs or Warm-up hang is a share of a two-arm
+//   bodyweight hang; only the day's first max-strength session is boosted.
 //   Everything else scores as above. The weekly flock's birds come from the same points.
 // Overall rank = points over the last 28 days + 15 per week of current weekly streak.
 import type { HangResult, Session } from './types';
@@ -66,13 +68,13 @@ type Worked = Load & Hold & Sets & Pick<Session, 'edgeMm'>;
 type Scored = Worked & Pick<Session, 'tutS' | 'isPb' | 'createdAt' | 'rest'> & { id?: string };
 
 /** Two-arm-equivalent load ÷ bodyweight: from the kg entered, except that an Abrahangs or Warm-up hang with no
- *  added weight (so perhaps feet on) counts up to its Target effort (an effort of 0, not set, counts as the 40%
- *  floor), and Abrahangs at most 60%. */
+ *  added weight (so perhaps feet on) counts up to its Target effort as a share of a two-arm bodyweight hang, even
+ *  on one arm (points v8; an effort of 0, not set, counts as the 40% floor), and Abrahangs at most 60%. */
 export function intensity(s: Load) {
   const pct = s.loadPct ?? (s.mode === 'lift' ? liftPct(DEFAULT_BW, s.liftKg) : loadPct(DEFAULT_BW, s.addedKg, s.assistKg))!;
   const arms = s.mode === 'hang' && s.hands !== 'both' ? 2 : 1; // lifts are already per hand × 2
   let raw = (pct / 100) * arms;
-  if (s.mode === 'hang' && EFFORT_LOAD.has(s.protocolKey ?? '') && s.effortPct != null && !(s.addedKg > 0)) raw = Math.min(raw, (s.effortPct / 100) * arms);
+  if (s.mode === 'hang' && EFFORT_LOAD.has(s.protocolKey ?? '') && s.effortPct != null && !(s.addedKg > 0)) raw = Math.min(raw, s.effortPct / 100);
   return Math.min(s.protocolKey === 'abra' ? ABRA_MAX : 3, Math.max(s.mode === 'lift' ? 0.1 : 0.4, raw));
 }
 export const edgeFactor = (mm: number) => Math.min(1.6, Math.max(0.6, 20 / Math.max(1, mm)));
@@ -149,21 +151,22 @@ export function shiftDay(day: string, n: number) {
   return new Date(Date.UTC(y!, m! - 1, d! + n)).toISOString().slice(0, 10);
 }
 // same order as the database: by time, then id. A session not saved yet (no id) comes after a saved one at the same time.
-const before = (a: Scored, b: Scored) => a.createdAt < b.createdAt || (a.createdAt === b.createdAt && (b.id == null || (a.id != null && a.id < b.id)));
+const before = (a: Pick<Session, 'createdAt'> & { id?: string }, b: Pick<Session, 'createdAt'> & { id?: string }) => a.createdAt < b.createdAt || (a.createdAt === b.createdAt && (b.id == null || (a.id != null && a.id < b.id)));
 const WEEK_MS = 9 * 864e5; // a quick filter before working out Sydney days: more than the 7 days looked back, with room for time zones
 
 /** Monday of the scoring week that `day` is in (Sydney calendar days, like the day itself). */
 export function scoringWeek(day: string) { return shiftDay(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7)); }
-/** The rate a max-strength session scores at (see sessionKind): boosted while fewer than 3 earlier days this
- *  week (Monday–Sunday) had a max-strength real session. It depends on the other sessions' settings, never
- *  their points. Anything else is ×1 (light sessions score by lightPoints instead). */
-export function sessionRate(s: Kinded & Pick<Session, 'createdAt'>, others: readonly (Kinded & Pick<Session, 'createdAt' | 'tutS'>)[]) {
+/** The rate a max-strength session scores at (see sessionKind): boosted if it's the day's first max-strength
+ *  real session (points v8) and fewer than 3 earlier days this week (Monday–Sunday) had one. It depends on the
+ *  other sessions' settings, never their points. Anything else is ×1 (light sessions score by lightUnits). */
+export function sessionRate(s: Kinded & Pick<Session, 'createdAt'> & { id?: string }, others: readonly (Kinded & Pick<Session, 'createdAt' | 'tutS'> & { id?: string })[]) {
   if (sessionKind(s) !== 'max') return 1;
   const day = scoringDay(s.createdAt), from = scoringWeek(day), t = +new Date(s.createdAt), days = new Set<string>();
   for (const o of others) {
-    if (!qualifies(o) || Math.abs(+new Date(o.createdAt) - t) > WEEK_MS) continue;
+    if (o === s || !qualifies(o) || Math.abs(+new Date(o.createdAt) - t) > WEEK_MS || sessionKind(o) !== 'max') continue;
     const d = scoringDay(o.createdAt);
-    if (d >= from && d < day && sessionKind(o) === 'max') days.add(d);
+    if (d === day && before(o, s)) return 1; // a later max-strength session that day isn't boosted
+    if (d >= from && d < day) days.add(d);
   }
   return days.size < RATE_DAYS ? MAX_BOOST : 1;
 }

@@ -405,7 +405,9 @@ describe('points (v4: every set scores)', () => {
     expect(E('warm', 100, 100)).toBe(1);                           // a hard warm-up scores what was done
     expect(E('warm', 120, 50, { addedKg: 14 })).toBe(1.2);         // weight added: not feet on, so effort doesn't limit it
     expect(E('warm', 100, 0)).toBe(0.4);                           // effort not set: the 40% floor, as before
-    expect(E('warm', 100, 100, { hands: 'L' })).toBe(2);           // effort is of the one-arm load
+    expect(E('warm', 100, 100, { hands: 'L' })).toBe(1);           // effort is a share of a two-arm bodyweight hang, one-armed too
+    expect(E('warm', 100, 50, { hands: 'R' })).toBe(0.5);          // so a feet-assisted one-arm warm-up at 50% is light work
+    expect(E('warm', 100, 50, { hands: 'R', mode: 'lift' })).toBe(1); // a one-hand lift still counts the weight lifted
     expect(E('warm', 100, 50, { mode: 'lift' })).toBe(1);          // a lift counts the weight lifted
     expect(E('abra', 100, 50, { mode: 'lift' })).toBe(0.6);        // … Abrahangs still at most 60%
     expect(E('max', 100, 30)).toBe(1);                             // effort only matters for Abrahangs and Warm-up hangs
@@ -496,6 +498,12 @@ describe('points (v4: every set scores)', () => {
       expect(sessionRate(max(19), [max(16), max(17)])).toBe(MAX_BOOST);
       expect(sessionRate(max(19), [max(16), max(17), max(18)])).toBe(1);             // a 4th day isn't boosted
       expect(sessionRate(max(19), [max(16), max(16, { id: 'mon2' }), max(17)])).toBe(MAX_BOOST);
+      // only the day's first max-strength session is boosted (points v8): splitting grips into sessions earns nothing extra
+      const first = max(19, { createdAt: '2026-11-19T01:00:00.000Z' }), second = max(19, { createdAt: '2026-11-19T01:10:00.000Z' });
+      expect([sessionRate(first, [first, second]), sessionRate(second, [first, second])]).toEqual([MAX_BOOST, 1]);
+      const brief = max(19, { createdAt: '2026-11-19T00:50:00.000Z' }); brief.tutS = 10;          // a 10s one first doesn't count
+      expect(sessionRate(first, [brief, first])).toBe(MAX_BOOST);
+      expect(sessionPoints(second, [first, second])).toBe(Math.round(50 * 1));                    // no show-up 5 either: it went to the first
       expect(sessionPoints(max(16))).toBe(Math.round(5 + 50 * 1.4));
       expect(sessionRate(at(16), [])).toBe(1);                                        // anything else is ×1
       expect(sessionRate(abra(16), [])).toBe(1);
