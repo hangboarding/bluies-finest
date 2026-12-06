@@ -309,3 +309,56 @@ describe('SessionTimer', () => {
     expect(h.onDone.mock.calls[0]![0].map(r => r.hand)).toEqual(['L', 'R']);
   });
 });
+
+describe('restart', () => {
+  /** ready 2s, then 2 × 10s hangs with 30s rest. */
+  function run(preWarn = 3) {
+    const h = hooks(), t = new SessionTimer(buildSteps(values({ ready: 2, hang: 10, rest: 30, sets: 2 })), h);
+    t.preWarn = preWarn; t.start(); return { h, t };
+  }
+
+  it('a rest starts again from the top', () => {
+    const { h, t } = run();
+    sec(2 + 10 + 25);
+    expect(t.step.p).toBe('rest'); expect(t.left()).toBe(5);
+    t.restart();
+    expect(t.step.p).toBe('rest'); expect(t.left()).toBe(30);
+    sec(29.9); expect(t.step.p).toBe('rest');
+    sec(0.2); expect(t.step.p).toBe('hang');
+    sec(10.1);
+    expect(h.onDone).toHaveBeenCalledOnce();
+    expect(h.onDone.mock.calls[0]![0]).toHaveLength(2);
+  });
+
+  it('a hang is thrown away and comes back after the pre-hang countdown', () => {
+    const { h, t } = run(3);
+    sec(2 + 4); // 4s into the first hang
+    t.restart();
+    expect(t.step).toMatchObject({ p: 'ready', t: 3, again: true });
+    expect(t.log).toHaveLength(0);
+    expect(t.hasProgress()).toBe(false);
+    sec(3.1);
+    expect(t.step).toMatchObject({ p: 'hang', set: 1 });
+    expect(t.left()).toBe(10);
+    sec(10 + 30 + 10.1);
+    expect(h.onDone.mock.calls[0]![0].map((x: { full: boolean }) => x.full)).toEqual([true, true]);
+  });
+
+  it('with no pre-hang countdown the hang starts again straight away', () => {
+    const { t } = run(0);
+    sec(2 + 4);
+    t.restart();
+    expect(t.step.p).toBe('hang'); expect(t.left()).toBe(10);
+  });
+
+  it('while paused it stays paused, reset to the top', () => {
+    const { h, t } = run();
+    sec(2 + 10 + 20);
+    t.pause(); t.restart();
+    expect(t.paused).toBe(true);
+    expect(h.onTick).toHaveBeenLastCalledWith(expect.objectContaining({ p: 'rest' }), 30, expect.any(Number));
+    sec(60); expect(t.left()).toBe(30);
+    t.resume(); sec(30.1);
+    expect(t.step.p).toBe('hang');
+  });
+});

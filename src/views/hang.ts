@@ -74,7 +74,8 @@ export function renderHang(root: HTMLElement) {
     <div class="wprog hide" id="wprog"></div>
     <div class="sub" id="tmeta"></div>
     <div class="ring" id="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="none" stroke="var(--line)" stroke-width="6"/><circle id="arc" cx="50" cy="50" r="45" fill="none" stroke-width="6" stroke-linecap="round" stroke-dasharray="282.7"/></svg>
-      <div class="t"><div><div class="p" id="ph"></div><div class="hand hide" id="hand"></div><div class="n" id="num"></div><div class="sub" id="setlbl"></div></div></div></div>
+      <div class="t"><div><div class="p" id="ph"></div><div class="hand hide" id="hand"></div><div class="n" id="num"></div><div class="sub" id="setlbl"></div></div></div>
+      <button type="button" class="ring-restart" id="restart" aria-label="Restart">${ic('replay')}</button></div>
     <div class="counts" aria-live="polite">
       <div class="cnt" id="cSet"><small id="cSetL">Set</small><b><span id="cSetN"></span><i id="cSetT"></i></b></div>
       <div class="cnt" id="cRep"><small id="cRepL">Rep</small><b><span id="cRepN"></span><i id="cRepT"></i></b></div>
@@ -422,6 +423,12 @@ function wireSetup(root: HTMLElement) {
   $('#sugg').addEventListener('click', e => { if ((e.target as HTMLElement).closest('#suggUndo')) undoSuggestion(); });
   $('#pause').addEventListener('click', togglePause);
   $('#skip').addEventListener('click', () => { unlockAudio(); timer?.skip(); });
+  $('#restart').addEventListener('click', () => {
+    if (!timer) return;
+    unlockAudio();
+    const was = timer.step.p; timer.restart();
+    toast(was === 'hang' ? 'Hang restarted. Get back on' : was === 'rest' ? 'Rest restarted' : 'Restarted', 1500);
+  });
   $('#letgo').addEventListener('click', () => { if (!timer) return; unlockAudio(); beep(440, 0.3); const h = timer.letGo(); toast(`Held ${h}s, logged`); });
   $('#quit').addEventListener('click', quit);
   $('#edit').addEventListener('click', () => {
@@ -523,18 +530,35 @@ function start(resumeLog?: HangResult[]) {
   $('#tmeta').textContent = `${allProtos()[cur]!.n} · ${val.bar ? 'jug/bar' : `${val.edge}mm ${chipVal('mat').toLowerCase()}`} · ${load}`;
   $('#pause').innerHTML = `${ic('pause')} Pause`; hydrateIcons($('#pause'));
   drawProgress(false); show('timer'); timer.start();
+  newFeatureTip();
+}
+
+/** Once per climber (remembered in their settings, so on every phone): point out the Restart button the first
+ *  time they start a hang after it was added. Small and out of the way, so the countdown carries on underneath. */
+function newFeatureTip() {
+  const seen = state.settings.toursSeen;
+  if (seen['hang.restart'] || $('.newtip')) return;
+  seen['hang.restart'] = true; saveSettings();
+  const btn = $('#restart'), tip = document.createElement('div');
+  tip.className = 'newtip'; tip.setAttribute('role', 'status');
+  tip.innerHTML = `<span class="newtip-tag">New</span><b>Restart</b><span>Slipped off, or need a longer rest? Tap ↺ to start this hang or rest again.</span>`;
+  const off = () => { tip.remove(); btn.classList.remove('pulse'); };
+  tip.addEventListener('click', off); btn.addEventListener('click', off, { once: true });
+  btn.classList.add('pulse'); $('#ring').append(tip);
+  setTimeout(off, 8000);
 }
 
 function phase(s: Step) {
   beep(s.p === 'hang' ? 1320 : 660, 0.35); vibrate(200);
   $('#letgo').classList.toggle('hide', s.p !== 'hang');
+  $('#restart').setAttribute('aria-label', s.p === 'hang' ? 'Restart hang' : s.p === 'rest' ? 'Restart rest' : 'Restart countdown');
 }
 function render(s: Step, left: number) {
   const warn = s.p === 'hang' ? left <= 3 : left <= 5;
   $('#ring').className = 'ring' + (warn ? ' warn' : '');
   const ph = $('#ph'); ph.textContent = { ready: 'Get ready', hang: val.mode === 'lift' ? 'Pull!' : 'Hang!', rest: s.between ? 'Rest' : s.bigRest ? 'Set rest' : 'Rest', sw: 'Switch hands' }[s.p]; ph.style.color = COL[s.p];
   $('#num').textContent = String(left);
-  $('#setlbl').textContent = s.p === 'ready' ? 'Chalk up 🧂' : s.between ? `Next: ${allProtos()[cur]?.n ?? ''}` : '';
+  $('#setlbl').textContent = s.p === 'ready' ? (s.again ? 'Back on the board' : 'Chalk up 🧂') : s.between ? `Next: ${allProtos()[cur]?.n ?? ''}` : '';
   // One-arm sessions: show which hand, big and colour-coded. During rests it shows the next hand.
   const hEl = $('#hand'), upcoming = s.p === 'hang' ? s : timer?.steps.slice(timer.idx).find(x => x.p === 'hang');
   // Set and rep, big enough to read with the phone propped up across the room.

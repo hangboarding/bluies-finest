@@ -4,8 +4,8 @@ import type { HangResult, Hands } from './types';
 import type { Values } from './protocols';
 
 export type Phase = 'ready' | 'hang' | 'rest' | 'sw';
-/** `between`: the rest between two exercises of a workout. */
-export interface Step { p: Phase; t: number; set?: number; rep?: number; hand?: 'L' | 'R' | 'both'; bigRest?: boolean; between?: boolean; logged?: boolean; }
+/** `between`: the rest between two exercises of a workout. `again`: the countdown back onto the board before a restarted hang. */
+export interface Step { p: Phase; t: number; set?: number; rep?: number; hand?: 'L' | 'R' | 'both'; bigRest?: boolean; between?: boolean; logged?: boolean; again?: boolean; }
 
 export function buildSteps(v: Values): Step[] {
   const q: Step[] = v.ready > 0 ? [{ p: 'ready', t: v.ready }] : [];
@@ -129,6 +129,17 @@ export class SessionTimer {
     if (this.done) return;
     if (this.step.p === 'hang' && !this.step.logged) this.cutShort();
     this.advance(false); this.tick();
+  }
+  /** Start the current step again from the top, paused or not. A hang in progress is thrown away (nothing is logged)
+   *  and gets the pre-hang countdown first, to get back on the board. */
+  restart() {
+    if (this.done || this.idx >= this.steps.length) return;
+    const c = this.step;
+    if (c.p === 'hang' && !c.logged && this.preWarn > 0) this.steps.splice(this.idx, 0, { p: 'ready', t: this.preWarn, again: true });
+    this.endAt = performance.now() + this.step.t * 1000; this.lastLeft = -1;
+    this.hooks.onPhase(this.step, this.idx);
+    if (this.paused) { this.remaining = this.step.t * 1000; this.hooks.onTick(this.step, this.left(), this.idx); }
+    else this.tick();
   }
   pause() { if (this.paused) return; this.remaining = this.endAt - performance.now(); this.paused = true; this.pausedAt = Date.now(); }
   /** The longest pause so far, counting one still going on. */

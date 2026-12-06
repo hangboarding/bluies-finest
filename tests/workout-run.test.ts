@@ -786,3 +786,22 @@ describe('the app closed in the background mid-session', () => {
     expect(saved.map(s => [s.protocolKey, s.totalHangs])).toEqual([['warm', 1]]);
   });
 });
+
+describe('the Restart button', () => {
+  it('is pointed out once, the first time a hang is started', async () => {
+    $('#start').click(); await flush();
+    sheetButtons()[0]!.click(); await flush(); // "Skip, I'm warm"
+    expect(document.querySelector('.newtip')?.textContent).toContain('Restart');
+    expect(S.state.settings.toursSeen['hang.restart']).toBe(true);
+    sec(8.1);
+    expect(document.querySelector('.newtip')).toBeNull();
+    $('#restart').click(); // restarts the hang it's on
+    expect($('#ph').textContent).toBe('Get ready');
+    $('#quit').click(); await flush();
+    sheetButtons().at(-1)!.click(); await flush(); // Give up
+    $('#start').click(); await flush();
+    sheetButtons()[0]!.click(); await flush();
+    expect(visible('#v-timer')).toBe(true);
+    expect(document.querySelector('.newtip')).toBeNull();
+  });
+});
