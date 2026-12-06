@@ -32,10 +32,12 @@ export function maybeCelebrate(root: HTMLElement) {
 }
 
 /** "Spring 2026 champion: Mika" for the first 14 days of the next season. */
+/** How long the Activity page shows last season's champion, and last week's recap, once they're over. */
+export const SHOW_FOR = 3 * 864e5;
 export function championBanner(): string {
   const latest = state.champions[0]; if (!latest) return '';
   const cur = seasonOf(new Date());
-  if (Date.now() - +cur.start > 14 * 864e5) return '';
+  if (Date.now() - +cur.start > SHOW_FOR) return ''; // news for the first few days of the new season, then gone
   const prevStart = seasonOf(new Date(+cur.start - 864e5)).key + '-01';
   if (latest.seasonStart !== prevStart) return '';
   const winners = state.champions.filter(c => c.seasonStart === prevStart);

@@ -673,3 +673,116 @@ describe('custom exercise from the single-session protocol list', () => {
   });
 });
 
+
+describe('the app closed in the background mid-session', () => {
+  /** Switch to another app: the page is hidden (and here, never comes back: the phone closes it). Earlier tests'
+   *  copies of the Hang page still listen too, so anything they keep under the other key is thrown away. */
+  function hideApp(keep: 'bf.live' | 'bf.wip') {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    localStorage.removeItem(keep === 'bf.live' ? 'bf.wip' : 'bf.live');
+  }
+  async function startSingle() {
+    $('#start').click(); await flush();
+    sheetButtons()[0]!.click(); await flush(); // "Skip, I'm warm"
+    expect(visible('#v-timer')).toBe(true);
+  }
+  const live = () => JSON.parse(localStorage.getItem('bf.live') ?? 'null');
+
+  it('a single session picks up at the next hang, paused, and saves every hang', async () => {
+    await startSingle(); // Max Hangs: 5 × 10s, 180s rest
+    sec(2 + 10 + 180 + 10 + 5); // two hangs done, resting
+    hideApp('bf.live');
+    expect(live().log).toHaveLength(2);
+    await openApp();
+    sec(1);
+    expect(document.querySelector('.modal h2')?.textContent).toBe('Your session was interrupted');
+    expect(document.querySelector('.modal .sub')?.textContent).toContain('Max Hangs, after 2 hangs');
+    expect(sheetButtons().map(b => b.textContent)).toEqual(['Discard', 'Save what I did', 'Pick up where I was']);
+    sheetButtons()[2]!.click(); await flush();
+    expect(visible('#v-timer')).toBe(true);
+    expect($('#pause').textContent).toContain('Resume');
+    expect($('#ph').textContent).toBe('Get ready');
+    expect(localStorage.getItem('bf.live')).toBeNull();
+    $('#pause').click();
+    sec(2 + 10 + 180 + 10 + 180 + 10 + 0.2);
+    expect(visible('#v-done')).toBe(true);
+    $('#saveSess').click(); await flush();
+    expect(saved).toHaveLength(1);
+    expect(saved[0]!.totalHangs).toBe(5);
+  });
+
+  it('or just saves the hangs done', async () => {
+    await startSingle();
+    sec(2 + 10 + 5);
+    hideApp('bf.live');
+    await openApp();
+    sec(1);
+    sheetButtons()[1]!.click(); await flush(); // Save what I did
+    expect(visible('#v-done')).toBe(true);
+    $('#saveSess').click(); await flush();
+    expect(saved[0]!.totalHangs).toBe(1);
+  });
+
+  it('a finished session waiting to be saved comes back with its id and note', async () => {
+    await startSingle();
+    sec(2 + 10 + 5);
+    $('#quit').click(); await flush();
+    sheetButtons()[1]!.click(); await flush(); // End session early
+    expect(visible('#v-done')).toBe(true);
+    $<HTMLInputElement>('#note').value = 'Felt strong';
+    hideApp('bf.live');
+    const id = live().pending.id;
+    await openApp();
+    sec(1);
+    expect(document.querySelector('.modal')).toBeNull();
+    expect(visible('#v-done')).toBe(true);
+    expect($<HTMLInputElement>('#note').value).toBe('Felt strong');
+    $('#saveSess').click(); await flush();
+    expect(saved.map(s => [s.id, s.note])).toEqual([[id, 'Felt strong']]);
+  });
+
+  it('nothing is kept once the app is back in front', async () => {
+    await startSingle();
+    sec(5);
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(live()).not.toBeNull();
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(live()).toBeNull();
+  });
+
+  it('a workout picks up mid-exercise and saves every exercise', async () => {
+    expect(await hang.beginWorkout(W.cloneWorkout(S.state.settings.workouts[0]!))).toBe(true);
+    sec(2 + 3 + 1); // the warm-up's first hang done
+    hideApp('bf.wip');
+    await openApp(S.state.settings.workouts);
+    sec(1);
+    expect(document.querySelector('.modal h2')?.textContent).toBe('Your workout was interrupted');
+    expect(document.querySelector('.modal .sub')?.textContent).toContain('on exercise 1 of 2');
+    sheetButtons()[2]!.click(); await flush(); // Pick up where I was
+    expect($('#wprog').textContent).toContain('Exercise 1 of 2');
+    expect($('#pause').textContent).toContain('Resume');
+    $('#pause').click();
+    sec(2 + 3 + 0.2); // get-ready, the last hang
+    sec(5.2); // rest
+    sec(4 + 2 + 4 + 1);
+    expect(visible('#v-done')).toBe(true);
+    $('#saveSess').click(); await flush();
+    expect(saved.map(s => [s.protocolKey, s.totalHangs])).toEqual([['warm', 2], ['dens', 2]]);
+  });
+
+  it('or saves the exercise under way with the ones finished', async () => {
+    expect(await hang.beginWorkout(W.cloneWorkout(S.state.settings.workouts[0]!))).toBe(true);
+    sec(2 + 3 + 1);
+    hideApp('bf.wip');
+    await openApp(S.state.settings.workouts);
+    sec(1);
+    sheetButtons()[1]!.click(); await flush(); // Review and save
+    expect($('#saveSess').textContent).toBe('Save workout (1 session)');
+    $('#saveSess').click(); await flush();
+    expect(saved.map(s => [s.protocolKey, s.totalHangs])).toEqual([['warm', 1]]);
+  });
+});

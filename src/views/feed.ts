@@ -5,7 +5,8 @@ import { refreshNotifs } from './notifs';
 import type { FeedItem } from '../lib/types';
 import { edgeText } from '../lib/protocols';
 import { weeklyRecap } from '../lib/recap';
-import { challengeCard, championBanner, maybeCelebrate } from './challenge-card';
+import { addDays } from '../lib/scoring';
+import { challengeCard, championBanner, maybeCelebrate, SHOW_FOR } from './challenge-card';
 import { checkUnlocks } from './unlocks';
 import { groupFeed, groupOf, newest, groupLikes, groupLikedByMe, groupComments, groupTotals, type FeedGroup } from '../lib/feed-groups';
 
@@ -76,7 +77,9 @@ let focusId = '';
 export const focusPost = (id: string) => { focusId = id; };
 
 function recapCard() {
-  const r = weeklyRecap(state.sessions), name = (id: string) => esc(state.profiles.get(id)?.name ?? 'Someone');
+  const r = weeklyRecap(state.sessions);
+  if (Date.now() - +addDays(r.to, 1) > SHOW_FOR) return ''; // Monday to Wednesday, then the week has moved on
+  const name = (id: string) => esc(state.profiles.get(id)?.name ?? 'Someone');
   const range = `${r.from.getDate()} ${r.from.toLocaleString('en-GB', { month: 'short' })} – ${r.to.getDate()} ${r.to.toLocaleString('en-GB', { month: 'short' })}`;
   if (!r.sessions) return `<div class="card recap"><div class="recap-hd">${ic('party')}<b>Last week</b><small>${range}</small></div>
     <p class="sub" style="margin:6px 0 0">A quiet week. ${r.thisWeek ? `${r.thisWeek} session${r.thisWeek > 1 ? 's' : ''} so far this week. Keep it going!` : 'Be the first to hang this week 🧗'}</p></div>`;

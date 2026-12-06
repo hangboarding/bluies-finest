@@ -442,7 +442,7 @@ function wireSetup(root: HTMLElement) {
     const saved = run?.done.filter(d => d.savedId).length ?? 0; // an earlier save attempt that stopped part-way
     const what = !run ? 'This session will be discarded.' : saved ? `The ${saved} exercise${saved > 1 ? 's' : ''} already saved will stay. The rest will be discarded.` : 'This workout will be discarded.';
     if (!await confirmSheet("Don't save?", what, 'Discard', 'Keep it')) return;
-    pending = null;
+    pending = null; clearLive();
     if (run) { clearBackup(); endRun(); }
     show('setup');
   });
@@ -492,12 +492,13 @@ export function refreshHang() { drawLoadHint(); if (!timer) { layout(); drawWork
 // ---------------- timer ----------------
 const COL: Record<Step['p'], string> = { ready: 'var(--gold)', hang: 'var(--acc)', rest: 'var(--blue)', sw: 'var(--gold)' };
 
-function start() {
+/** `resumeLog`: hangs already done in this exercise before the app was closed (picking up where it left off). */
+function start(resumeLog?: HangResult[]) {
   unlockAudio(); keepAwake(true); persist();
-  const resuming = editing && !!timer;
-  if (resuming) slowBurn(timer!.longestPause()); // paused for Edit all this time
-  else if (!run) val.ready = getReady(); // the countdown may have been changed in Profile since this protocol loaded
-  const prevLog = resuming ? timer!.log : [];
+  const fromEdit = editing && !!timer, resuming = fromEdit || !!resumeLog;
+  if (fromEdit) slowBurn(timer!.longestPause()); // paused for Edit all this time
+  else if (!run && !resumeLog) val.ready = getReady(); // the countdown may have been changed in Profile since this protocol loaded
+  const prevLog = resumeLog ?? (fromEdit ? timer!.log : []);
   // Every hang already done is in the log (even across several edits), so skip that many.
   const doneHangs = prevLog.length;
   let steps = buildSteps(val);
@@ -675,7 +676,7 @@ function makeSession(log: HangResult[], mine: readonly Session[], at?: string): 
   return s;
 }
 
-function done(log: HangResult[]) {
+function done(log: HangResult[], restored = false) {
   if (timer) slowBurn(timer.longestPause());
   timer = null;
   if (run) { blockDone(log); return; }
@@ -698,8 +699,8 @@ function done(log: HangResult[]) {
   const t = $<HTMLInputElement>('#sTitle'); t.value = t.placeholder = pending.protocolName; $('#sTitleW').classList.remove('hide');
   $('#saveSess').textContent = 'Save session';
   ($('#rpe') as HTMLInputElement).value = '7'; rpeUpd(); ($('#note') as HTMLInputElement).value = '';
-  show('done'); if (!past) { fanfare(); vibrate([100, 50, 100, 50, 300]); } confetti();
-  parade([{ points: pending.points, createdAt: past ?? new Date().toISOString() }]); // your birds come out to see
+  show('done'); if (!past && !restored) { fanfare(); vibrate([100, 50, 100, 50, 300]); } confetti();
+  if (!restored) parade([{ points: pending.points, createdAt: past ?? new Date().toISOString() }]); // your birds come out to see
 }
 function drawUnlocks(unlocked: { icon: string; text: string }[]) {
   $('#unlocks').innerHTML = unlocked.length ? 'Unlocked: ' + unlocked.map(u => `<span class="unl">${ic(u.icon)} ${esc(u.text)}</span>`).join(' &nbsp;·&nbsp; ') : ''; hydrateIcons($('#unlocks'));
@@ -715,7 +716,7 @@ async function saveSession() {
     pending.title = titleOf($<HTMLInputElement>('#sTitle').value, pending.protocolName);
     const saved = pending;
     const { session: s, queued } = await saveOrQueue(saved);
-    addSaved(s, queued); pending = null;
+    addSaved(s, queued); pending = null; clearLive(); // saved while hidden: don't offer it back
     applyLoadSuggestion(saved); checkUnlocks();
     const back = state.settings.returnTo;
     if (saved.protocolKey === 'warm' && back && allProtos()[back]) { delete state.settings.returnTo; saveSettings(); loadProto(back); persist(); toast(`Warmed up. ${allProtos()[back]!.n} is ready`, 3500); show('setup'); scrollTo(0, 0); return; }
@@ -1036,38 +1037,155 @@ function endRun() {
 // A workout can run for most of an hour, so finished exercises are kept on this phone until saved.
 // If the app is closed or reloaded before then, they're offered back next time.
 const WIP = 'bf.wip';
-function backupRun() {
+/** `live`: where the exercise under way had got to, kept while the app is in the background. */
+function backupRun(live?: Place) {
   if (!run) return;
-  try { localStorage.setItem(WIP, JSON.stringify({ owner: state.me?.id, at: Date.now(), w: run.w, done: run.done })); } catch { /* storage full/blocked */ }
+  try { localStorage.setItem(WIP, JSON.stringify({ owner: state.me?.id, at: Date.now(), w: run.w, done: run.done, i: run.i, warmId: run.warmId, live })); } catch { /* storage full/blocked */ }
 }
 function clearBackup() { try { localStorage.removeItem(WIP); } catch { /* blocked */ } }
-interface Backup { owner?: string; at: number; w: Workout; done: DoneBlock[] }
-/** Finished exercises from a workout that wasn't saved (only ones not already saved), or null. */
-function readBackup(): { b: Backup; left: DoneBlock[] } | null {
+interface Backup { owner?: string; at: number; w: Workout; done: DoneBlock[]; i?: number; warmId?: string; live?: Place }
+/** A workout that wasn't saved: its finished exercises not already saved, and where it was if the app closed mid-workout. Or null. */
+function readBackup(): { b: Backup; left: DoneBlock[]; live?: Place } | null {
   let b: Backup | null = null;
   try { b = JSON.parse(localStorage.getItem(WIP) || 'null'); } catch { /* blocked or corrupt */ }
   if (!b) return null;
   const left = (b.done ?? []).filter(d => !d.savedId);
+  const live = b.live && b.i != null && b.w?.blocks?.[b.i] && allProtos()[b.live.cur] ? b.live : undefined;
   // the server takes sessions up to 7 days old; a day is plenty to come back for these
-  if (b.owner !== state.me?.id || Date.now() - b.at > 24 * 3600e3 || !left.length || !b.w?.blocks) { clearBackup(); return null; }
-  return { b, left };
+  if (b.owner !== state.me?.id || Date.now() - b.at > 24 * 3600e3 || (!left.length && !live) || !b.w?.blocks) { clearBackup(); return null; }
+  return { b, left, live };
 }
-/** Ask what to do with an unsaved workout: 'review' opens its summary, 'gone' = discarded or nothing to do, 'later' = dismissed. */
+type Act<A extends string> = { label: string; kind: 'ghost' | 'primary'; a: A };
+/** Ask what to do with an unsaved workout: 'review' opens its summary (or picks the workout up again), 'gone' = discarded or nothing to do, 'later' = dismissed. */
 async function askBackup(starting: boolean): Promise<'review' | 'gone' | 'later'> {
   const x = readBackup(); if (!x) return 'gone';
-  const { b, left } = x, n = left.length;
+  const { b, left, live } = x, name = esc(b.w.name || 'a workout');
+  const partial = live && !live.between && live.log.length ? live : undefined; // the exercise under way, as far as it got
+  const n = left.length + (partial ? 1 : 0), fresh = !!live && !starting && Date.now() - b.at < RESUME_FOR;
+  if (!n && !fresh) { clearBackup(); return 'gone'; }
+  const acts: Act<'discard' | 'review' | 'resume'>[] = [{ label: 'Discard', kind: 'ghost', a: 'discard' }];
+  if (n) acts.push({ label: 'Review and save', kind: fresh ? 'ghost' : 'primary', a: 'review' });
+  if (fresh) acts.push({ label: 'Pick up where I was', kind: 'primary', a: 'resume' });
+  const did = left.length ? ` You’d finished ${left.length > 1 ? `${left.length} exercises` : 'one exercise'} before it.` : '';
   const i = await sheet({
-    title: 'Unsaved workout',
-    body: `<p class="sub">You did ${n > 1 ? `${n} exercises` : 'an exercise'} of <b>${esc(b.w.name || 'a workout')}</b> but didn’t save ${n > 1 ? 'them' : 'it'}.${starting ? ' Save or discard them before starting another.' : ''}</p>`,
-    buttons: [{ label: 'Discard', kind: 'ghost' }, { label: 'Review and save', kind: 'primary' }],
+    title: live ? 'Your workout was interrupted' : 'Unsaved workout',
+    body: `<p class="sub">${live ? `The app was closed in the background during <b>${name}</b>, on exercise ${b.i! + 1} of ${b.w.blocks.length}.${did}`
+      : `You did ${n > 1 ? `${n} exercises` : 'an exercise'} of <b>${name}</b> but didn’t save ${n > 1 ? 'them' : 'it'}.`}${starting ? ' Save or discard them before starting another.' : ''}</p>`,
+    buttons: acts.map(({ label, kind }) => ({ label, kind })),
   });
-  if (i === 0) { clearBackup(); return 'gone'; }
-  if (i !== 1 || run || timer || pending) return 'later'; // dismissed: ask again next time
-  run = { w: b.w, i: b.w.blocks.length - 1, done: left }; // only what isn't saved yet, so nothing counts twice
+  const a = acts[i]?.a;
+  if (a === 'discard') { clearBackup(); return 'gone'; }
+  if (!a || run || timer || pending) return 'later'; // dismissed: ask again next time
+  if (a === 'resume') {
+    run = { w: b.w, i: b.i!, done: left, warmId: b.warmId }; // only what isn't saved yet, so nothing counts twice
+    loadBlock(b.i!); if (!live!.between) applyPlace(live!, false);
+    pickUp(live!.between ? [] : live!.log);
+    return 'review';
+  }
+  run = { w: b.w, i: b.w.blocks.length - 1, done: left };
+  if (partial) { loadBlock(b.i!); applyPlace(partial, false); recordBlock(partial.log); run.i = b.w.blocks.length - 1; }
   workoutDone(true);
   return 'review';
 }
-async function offerRestore() { if (!run && !timer && !pending) await askBackup(false); }
+function offerRestore() {
+  if (run || timer || pending) return;
+  const next = () => { if (!run && !timer && !pending) askBackup(false); };
+  if (readLive()) offerLive().then(next); else next();
+}
+
+// ---------------- picking up after the app was closed ----------------
+// Phones close apps left in the background to free memory for others, and the app then starts afresh when it's
+// opened again. So whenever it's hidden mid-session, where the session had got to is kept on this phone, and
+// offered back if the app does start afresh. (A workout keeps its place in its own backup, above.)
+const LIVE = 'bf.live';
+/** Picking up the timer itself is only offered for a couple of hours; after that, only saving what was done. */
+const RESUME_FOR = 2 * 3600e3;
+type Chips = Record<'grip' | 'fing' | 'mat' | 'prof' | 'feel', string>;
+/** Where an exercise had got to. `between`: resting before a workout's next exercise. */
+interface Place { cur: string; val: Values; chips: Chips; board: string; log: HangResult[]; between?: boolean }
+/** A single session: under way (`log`), or finished and waiting to be saved (`pending`). */
+interface Live extends Place { owner?: string; at: number; pending?: Pending }
+let keptLive = false;
+const chipsNow = (): Chips => ({ grip: chipVal('grip'), fing: chipVal('fing'), mat: chipVal('mat'), prof: chipVal('prof'), feel: chipVal('feel') });
+function placeNow(log: HangResult[] = [], between = false): Place {
+  return { cur, val: { ...val }, chips: chipsNow(), board: ($('#board') as HTMLSelectElement).value, log: [...log], between };
+}
+const timerPlace = (t: SessionTimer) => t.step?.between ? placeNow([], true) : placeNow(t.log);
+function clearLive() { keptLive = false; try { localStorage.removeItem(LIVE); } catch { /* blocked */ } }
+/** The app is going into the background (or closing): keep where the session is. */
+function keepPlace() {
+  if (!state.me || !$('#v-timer')) return;
+  if (run) { backupRun(timer ? timerPlace(timer) : undefined); return; }
+  if (!timer && !pending) return;
+  const p: Pending | undefined = pending && !timer ? { ...pending, rpe: +$<HTMLInputElement>('#rpe').value, note: $<HTMLInputElement>('#note').value.trim(),
+    title: titleOf($<HTMLInputElement>('#sTitle').value, pending.protocolName) } : undefined;
+  const live: Live = { owner: state.me.id, at: Date.now(), ...(timer ? timerPlace(timer) : placeNow()), pending: p };
+  try { localStorage.setItem(LIVE, JSON.stringify(live)); keptLive = true; } catch { /* storage full/blocked */ }
+}
+/** Back in the foreground with everything still in memory: nothing needs putting back. */
+function forgetPlace() {
+  if (keptLive) clearLive();
+  if (run) backupRun();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') keepPlace(); else forgetPlace(); });
+addEventListener('pagehide', keepPlace);
+addEventListener('pageshow', e => { if (e.persisted) forgetPlace(); });
+
+function readLive(): Live | null {
+  let x: Live | null = null;
+  try { x = JSON.parse(localStorage.getItem(LIVE) || 'null'); } catch { /* blocked or corrupt */ }
+  if (!x) return null;
+  if (x.owner !== state.me?.id || Date.now() - x.at > 24 * 3600e3 || !allProtos()[x.cur] || !x.val || (x.pending && !x.pending.hangs?.length)) { clearLive(); return null; }
+  return x;
+}
+/** Put an exercise's protocol, settings and chips back on the Hang page. `load`: load its protocol first (a workout's exercise is loaded already). */
+function applyPlace(x: Place, load = true) {
+  if (load) loadProto(x.cur);
+  Object.assign(val, x.val);
+  setChip('mode', val.mode); setChip('hands', val.hands);
+  for (const [k, v] of Object.entries(x.chips ?? {})) setChip(k, v || undefined);
+  if (x.board && state.settings.boards.list.includes(x.board)) ($('#board') as HTMLSelectElement).value = x.board;
+  drawParams(); summaries();
+}
+/** Back into the timer at the next hang not done, paused, so it only starts once the climber's ready (and taps, which iOS needs for sound). */
+function pickUp(log: HangResult[]) {
+  val.ready = getReady(); // a get-ready countdown to get back on the board
+  start(log);
+  if (!timer) return;
+  timer.pause(); togglePauseLabel();
+  toast(log.length ? `${log.length} hang${log.length > 1 ? 's' : ''} kept. Tap Resume when you’re ready.` : 'Tap Resume when you’re ready.', 4000);
+}
+/** A single session the app was closed during: offer it back. */
+async function offerLive() {
+  const x = readLive(); if (!x) return;
+  const p = x.pending;
+  if (p) { // finished but not saved: straight back to its summary
+    state.settings.hangMode = 'single'; applyPlace(x); layout();
+    backdate = p.createdAt ?? null; done(p.hangs, true);
+    pending = { ...pending!, id: p.id }; // the same id, so a save that got through before the app closed isn't saved twice
+    $<HTMLInputElement>('#rpe').value = String(p.rpe ?? 7); rpeUpd();
+    $<HTMLInputElement>('#note').value = p.note ?? '';
+    if (p.title) $<HTMLInputElement>('#sTitle').value = p.title;
+    clearLive(); toast('This session wasn’t saved yet, so here it is again', 3500);
+    return;
+  }
+  const n = x.log.length, fresh = Date.now() - x.at < RESUME_FOR;
+  if (!n && !fresh) { clearLive(); return; }
+  const acts: Act<'discard' | 'save' | 'resume'>[] = [{ label: 'Discard', kind: 'ghost', a: 'discard' }];
+  if (n) acts.push({ label: 'Save what I did', kind: fresh ? 'ghost' : 'primary', a: 'save' });
+  if (fresh) acts.push({ label: 'Pick up where I was', kind: 'primary', a: 'resume' });
+  const i = await sheet({
+    title: 'Your session was interrupted',
+    body: `<p class="sub">The app was closed in the background during <b>${esc(allProtos()[x.cur]!.n)}</b>${n ? `, after ${n} hang${n > 1 ? 's' : ''}` : ''}.</p>`,
+    buttons: acts.map(({ label, kind }) => ({ label, kind })),
+  });
+  const a = acts[i]?.a;
+  if (!a || run || timer || pending) return; // dismissed: ask again next time
+  clearLive();
+  if (a === 'discard') return;
+  state.settings.hangMode = 'single'; applyPlace(x); layout();
+  if (a === 'save') done(x.log, true); else pickUp(x.log);
+}
 /** Before another workout starts: true once nothing unsaved is left to lose. */
 const settleBackup = async () => (await askBackup(true)) === 'gone';
 
